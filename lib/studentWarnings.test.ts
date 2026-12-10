@@ -1,15 +1,27 @@
 import { expect, test } from "bun:test";
 import { getStudentWarnings } from "./studentWarnings";
 
-test("student warnings detect ineligibility and missing submissions", () => {
+test("false flags warn for ineligibility and missing submissions", () => {
     expect(getStudentWarnings({
         eligibleForDivision: "false",
-        submittedStudentProof: "yes",
-        submittedConsentForm: "0",
+        submittedStudentProof: "false",
+        submittedConsentForm: "false",
     })).toEqual({
         ineligible: true,
-        studentProofMissing: false,
+        studentProofMissing: true,
         consentFormMissing: true,
+    });
+});
+
+test("true flags produce no warnings", () => {
+    expect(getStudentWarnings({
+        eligibleForDivision: "true",
+        submittedStudentProof: "true",
+        submittedConsentForm: "true",
+    })).toEqual({
+        ineligible: false,
+        studentProofMissing: false,
+        consentFormMissing: false,
     });
 });
 
