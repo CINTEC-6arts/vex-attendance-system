@@ -126,7 +126,9 @@
     overflow-wrap: anywhere;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
-    text-shadow: 0 1px 3px rgba(0, 0, 0, .9);
+    -webkit-text-stroke: .45px rgba(0, 0, 0, .9);
+    paint-order: stroke fill;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, .95), 0 0 7px rgba(0, 0, 0, .85);
 }
 
 .person-note[hidden] {
@@ -144,7 +146,7 @@
     justify-content: flex-start;
     gap: 8px;
     padding: 10px;
-    background: linear-gradient(transparent, rgba(5, 9, 17, .4));
+    background: transparent;
 }
 
 body {
