@@ -889,8 +889,7 @@ export function render(): void {
     updateStickyOffsets();
 }
 
-function renderPreservingScroll() {
-    const scrollPosition = window.scrollY;
+export function renderPreservingScroll(scrollPosition: number = window.scrollY): void {
     render();
     requestAnimationFrame(() => {
         window.scrollTo({ top: scrollPosition, left: 0, behavior: "instant" });

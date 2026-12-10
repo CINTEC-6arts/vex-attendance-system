@@ -205,13 +205,14 @@ core.results.addEventListener("click", (event) => {
         if (!teamCode || (division !== core.Division.ES && division !== core.Division.MS)) return;
         if (noteButton.hasAttribute("data-team-note")) {
             if (!core.state.accessLevel) return;
+            const scrollPosition = window.scrollY;
             void requestNoteText(
                 `Team notes · ${teamCode} ${division}`,
                 core.getTeamNote(teamCode, division),
             ).then((note) => {
                 if (note === null) return;
                 core.saveTeamNote(teamCode, division, note);
-                app.render();
+                app.renderPreservingScroll(scrollPosition);
             });
             return;
         }
@@ -223,11 +224,12 @@ core.results.addEventListener("click", (event) => {
             && item.name === studentName
         );
         if (!record) return;
+        const scrollPosition = window.scrollY;
         void requestNoteText(`Student notes · ${record.name}`, core.getStudentNote(record))
             .then((note) => {
                 if (note === null) return;
                 core.saveStudentNote(record, note);
-                app.render();
+                app.renderPreservingScroll(scrollPosition);
             });
         return;
     }
