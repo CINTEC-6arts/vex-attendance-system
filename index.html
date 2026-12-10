@@ -29,7 +29,13 @@
                             <span class="material-symbols-outlined select-arrow" aria-hidden="true">expand_more</span>
                         </label>
                         <div class="actions">
-                            <button id="reset-attendance" class="action-button secondary danger icon-action" type="button" aria-label="Reset event attendance" title="Reset event attendance" data-confidential-only hidden>
+                            <button id="export-attendance" class="clear-filters icon-action" type="button" aria-label="Export attendance data" title="Export attendance data" data-confidential-only hidden>
+                                <span class="material-symbols-outlined" aria-hidden="true">download</span>
+                            </button>
+                            <button id="retry-confidential-access" class="clear-filters icon-action" type="button" aria-label="Try confidential access" title="Try confidential access" hidden>
+                                <span class="material-symbols-outlined" aria-hidden="true">lock_open</span>
+                            </button>
+                            <button id="reset-attendance" class="action-button secondary danger icon-action" type="button" aria-label="Reset event data" title="Reset event data" data-confidential-only hidden>
                                 <span class="material-symbols-outlined" aria-hidden="true">delete</span>
                             </button>
                             <button id="sync-attendance" class="clear-filters icon-action" type="button" aria-label="Sync attendance" title="Sync attendance" data-confidential-only hidden>
@@ -59,7 +65,7 @@
                         <button id="clear-filters" class="clear-filters icon-action" type="button" aria-label="Clear filters" title="Clear filters">
                             <span class="material-symbols-outlined" aria-hidden="true">filter_alt_off</span>
                         </button>
-                        <div class="divider"></div>
+                        <div class="divider" data-confidential-only hidden></div>
                     </div>
                     <div class="divider"></div>
                     <div class="filter-controls">
@@ -306,7 +312,7 @@
             </div>
         </dialog>
         <dialog id="password-dialog" class="error-dialog password-dialog">
-            <form id="password-form" class="error-dialog-content">
+            <form id="password-form" class="error-dialog-content" autocomplete="off">
                 <button id="cancel-password-close" class="clear-filters icon-action sync-close" type="button" aria-label="Cancel password entry" title="Cancel">
                     <span class="material-symbols-outlined" aria-hidden="true">close</span>
                 </button>

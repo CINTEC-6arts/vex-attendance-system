@@ -197,11 +197,16 @@ export async function loadPackedEvent(
     fetchArchive: (url: string, signal?: AbortSignal) => Promise<Response>,
     getPassword?: (event: PackedEventData) => string | null | Promise<string | null>,
     onArchiveDownloadProgress?: (progress: number) => void,
+    requiredTier?: AccessTier,
 ): Promise<{ tier: AccessTier; files: PackedEventFiles }> {
-    const candidates: Array<[AccessTier, PackedEventArchive]> = [
+    const allCandidates: Array<[AccessTier, PackedEventArchive]> = [
         ["confidential", event.access.confidential],
         ...(event.access.permissive ? [["permissive", event.access.permissive] as [AccessTier, PackedEventArchive]] : []),
     ];
+    const candidates = requiredTier
+        ? allCandidates.filter(([tier]) => tier === requiredTier)
+        : allCandidates;
+    if (!candidates.length) throw new Error(`The ${requiredTier} archive is not available for ${event.eventName}.`);
     const requiresPassword = candidates.some(([, archive]) => archive.isEncrypted);
     const password = requiresPassword ? await getPassword?.(event) : "";
     if (password === null) throw new PasswordCancelledError();

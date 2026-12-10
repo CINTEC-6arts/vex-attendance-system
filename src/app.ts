@@ -9,12 +9,13 @@ import type { PackedEventData } from "../lib/types";
 
 const packedEvents = new Map<string, PackedEventData>();
 let isCheckingPassword = false;
+let confidentialRetryUsed = false;
 
 core.passwordDialog.addEventListener("cancel", (cancelEvent) => {
     if (isCheckingPassword) cancelEvent.preventDefault();
 });
 
-function requestEventPassword(event: PackedEventData): Promise<string | null> {
+function requestEventPassword(event: PackedEventData, confidentialOnly: boolean = false): Promise<string | null> {
     return new Promise((resolve) => {
         let settled = false;
         const removeListeners = (): void => {
@@ -56,8 +57,10 @@ function requestEventPassword(event: PackedEventData): Promise<string | null> {
             onCancel();
         };
 
-        core.passwordDialogMessage.textContent = event.access.permissive
-            ? `Enter an access password for ${event.eventName}. The confidential password opens full attendance records; the permissive password opens inspection-only information.`
+        core.passwordDialogMessage.textContent = confidentialOnly
+            ? `Enter the confidential password for ${event.eventName} to unlock full attendance records.`
+            : event.access.permissive
+                ? `Enter an access password for ${event.eventName}. The confidential password opens full attendance records; the permissive password opens inspection-only information.`
             : `Enter the confidential password to open full attendance records for ${event.eventName}.`;
         core.passwordInput.value = "";
         core.passwordProgress.hidden = true;
@@ -243,10 +246,19 @@ function parseInspectionCSV(text: string): core.InspectionTeam[] {
 
 function updateAccessControls(): void {
     const confidential = core.state.accessLevel === "confidential";
+    const event = packedEvents.get(core.state.eventId);
     if (!confidential) core.closeAttendanceSyncCallback();
     document.querySelectorAll<HTMLElement>("[data-confidential-only]").forEach((element) => {
         element.hidden = !confidential;
     });
+    core.retryConfidentialAccessButton.hidden = !event?.access.permissive
+        || (core.state.accessLevel === "permissive" && confidentialRetryUsed)
+        || !core.state.accessLevel;
+    const accessAction = confidential
+        ? "Switch to permissive access"
+        : "Try confidential access";
+    core.retryConfidentialAccessButton.setAttribute("aria-label", accessAction);
+    core.retryConfidentialAccessButton.title = accessAction;
     core.pageEyebrow.textContent = core.state.accessLevel === "permissive" ? "Inspection" : "Attendance";
     core.pageTitle.textContent = core.state.accessLevel === "permissive" ? "Inspect teams" : "Take attendance";
     core.intro.textContent = confidential
@@ -259,7 +271,7 @@ function updateAccessControls(): void {
         : "Search...";
 }
 
-async function loadEventData() {
+async function loadEventData(requiredTier?: core.AccessLevel) {
     const assetPaths = getAssetPaths(core.state.eventId);
     core.loadingProgress.hidden = false;
     core.loadingProgress.value = 0;
@@ -273,11 +285,12 @@ async function loadEventData() {
             fetchWithRetry,
             (packedEvent) => packedEvent.access.confidential.isEncrypted
                 || packedEvent.access.permissive?.isEncrypted
-                ? requestEventPassword(packedEvent)
+                ? requestEventPassword(packedEvent, requiredTier === "confidential")
                 : "",
             (progress) => {
                 core.loadingProgress.value = progress;
             },
+            requiredTier,
         );
     } finally {
         isCheckingPassword = false;
@@ -902,6 +915,7 @@ function clearEventFilters() {
 
 export async function switchEvent(eventId: string) {
     if (eventId && !core.events.some((event) => event.id === eventId)) return;
+    confidentialRetryUsed = false;
     core.state.eventId = eventId;
     core.state.accessLevel = null;
     core.state.records = [];
@@ -945,6 +959,64 @@ export async function switchEvent(eventId: string) {
             core.showErrorPopup(`Unable to load event records: ${loadError instanceof Error ? loadError.message : String(loadError)}`);
         }
         core.statusElement.textContent = "Unable to load event records";
+    }
+}
+
+export async function retryConfidentialAccess(): Promise<void> {
+    if (!core.state.eventId) return;
+    if (core.state.accessLevel === "confidential") {
+        const confirmed = await core.confirmPopup(
+            "Permissive mode hides student information, but saved attendance statuses and student names in this device's changelog will remain stored locally. Continue?",
+            { title: "Switch to permissive mode?", confirmLabel: "Switch mode" },
+        );
+        if (!confirmed) return;
+        const teams = new Map<string, core.InspectionTeam>();
+        core.state.records.forEach((record) => {
+            const team = {
+                teamCode: record.teamCode,
+                division: record.division,
+                organisation: record.organisation,
+            };
+            teams.set(`${team.teamCode}|${team.division}|${team.organisation}`, team);
+        });
+        const imagePrefix = `${getAssetPaths(core.state.eventId).images}`;
+        core.preloadedImages.forEach((url, key) => {
+            if (!key.startsWith(imagePrefix)) return;
+            URL.revokeObjectURL(url);
+            core.preloadedImages.delete(key);
+        });
+        core.state.teams = [...teams.values()];
+        core.state.records = [];
+        core.state.accessLevel = "permissive";
+        updateAccessControls();
+        populateTeams();
+        core.statusElement.textContent = `${core.state.teams.length} teams available for inspection`;
+        render();
+        return;
+    }
+    if (core.state.accessLevel !== "permissive" || confidentialRetryUsed) return;
+    const inspectionTeams = core.state.teams;
+    try {
+        await loadEventData("confidential");
+        confidentialRetryUsed = true;
+        populateTeams();
+        core.statusElement.textContent = `${core.state.records.length} total entries`;
+        render();
+    } catch (loadError) {
+        if (loadError instanceof PasswordCancelledError) return;
+        confidentialRetryUsed = true;
+        core.state.accessLevel = "permissive";
+        core.state.records = [];
+        core.state.teams = inspectionTeams;
+        updateAccessControls();
+        populateTeams();
+        render();
+        core.loadingProgress.hidden = true;
+        if (loadError instanceof WrongPasswordError) {
+            core.showErrorPopup("The confidential password is incorrect. You can continue in permissive mode.");
+        } else {
+            core.showErrorPopup(`Unable to unlock confidential access: ${loadError instanceof Error ? loadError.message : String(loadError)}`);
+        }
     }
 }
 

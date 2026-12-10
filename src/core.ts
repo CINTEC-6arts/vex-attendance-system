@@ -1,4 +1,6 @@
 
+import { createChangelogEntry, type ChangelogChange, type ChangelogEntry } from "../lib/changelog";
+
 declare global {
     interface BarcodeDetectorOptions {
         formats?: string[];
@@ -54,12 +56,18 @@ export type SyncPayload = {
     e: string;
     h: string;
     s: string;
+    d: SyncDevice;
+};
+export type SyncDevice = {
+    id: string;
+    role: "hub" | "device";
 };
 export type ParsedSyncPayload = {
     v?: number;
     e?: string;
     h?: string;
     s?: string | Array<[number, AttendanceStatus]>;
+    d?: SyncDevice;
 };
 export type LiveOfferPayload = {
     t: "webrtc-offer";
@@ -112,7 +120,10 @@ export const state = {
     inspectionFilters: [] as InspectionStatus[],
     attendance: JSON.parse(localStorage.getItem("attendance-status") || "{}") as Record<string, AttendanceStatus>,
     inspection: JSON.parse(localStorage.getItem("inspection-status") || "{}") as Record<string, InspectionStatus>,
+    changelog: JSON.parse(localStorage.getItem("attendance-changelog") || "[]") as ChangelogEntry[],
+    deviceId: localStorage.getItem("attendance-device-id") || crypto.randomUUID(),
 };
+localStorage.setItem("attendance-device-id", state.deviceId);
 export let closeAttendanceSyncCallback: () => void = () => { };
 export const setCloseAttendanceSyncCallback = (callback: () => void): void => {
     closeAttendanceSyncCallback = callback;
@@ -157,6 +168,8 @@ export const acceptConfirmButton = query<HTMLButtonElement>("#accept-confirm");
 export const cancelConfirmButton = query<HTMLButtonElement>("#cancel-confirm");
 export const closeConfirmButton = query<HTMLButtonElement>("#close-confirm");
 export const resetButton = query<HTMLButtonElement>("#reset-attendance");
+export const exportAttendanceButton = query<HTMLButtonElement>("#export-attendance");
+export const retryConfidentialAccessButton = query<HTMLButtonElement>("#retry-confidential-access");
 export const syncAttendanceButton = query<HTMLButtonElement>("#sync-attendance");
 export const syncDialog = query<HTMLDialogElement>("#sync-dialog");
 export const syncMethodDialog = query<HTMLDialogElement>("#sync-method-dialog");
@@ -325,9 +338,78 @@ export function getTeamInspectionStatus(teamCode: string, division: Division): I
 }
 export function saveInspection(): void {
     localStorage.setItem("inspection-status", JSON.stringify(state.inspection));
+    saveChangelog();
 }
 export function saveAttendance(): void {
     if (state.accessLevel !== "confidential") return;
     localStorage.setItem("attendance-status", JSON.stringify(state.attendance));
+    saveChangelog();
     if (!syncRuntime.liveApplyingSnapshot) void broadcastLiveSnapshotCallback();
+}
+export function setAttendanceStatus(
+    record: RecordEntry,
+    status: AttendanceStatus,
+    source: ChangelogChange["source"] = "manual",
+    sourceDevice: SyncDevice | null | undefined = undefined,
+): void {
+    if (state.accessLevel !== "confidential") return;
+    const previousStatus = getAttendanceStatus(record);
+    if (previousStatus === status) return;
+    state.attendance[attendanceKey(record)] = status;
+    appendChangelog({
+        changeType: "attendance",
+        teamCode: record.teamCode,
+        division: record.division,
+        studentName: record.name,
+        previousStatus,
+        newStatus: status,
+        source,
+        ...getChangelogDevice(sourceDevice),
+    });
+}
+export function setInspectionStatus(
+    teamCode: string,
+    division: Division,
+    status: InspectionStatus,
+    source: ChangelogChange["source"] = "manual",
+    sourceDevice: SyncDevice | null | undefined = undefined,
+): void {
+    if (!state.accessLevel) return;
+    const previousStatus = getTeamInspectionStatus(teamCode, division);
+    if (previousStatus === status) return;
+    const key = inspectionKey(teamCode, division);
+    if (status === InspectionStatus.NOT_INSPECTED) delete state.inspection[key];
+    else state.inspection[key] = status;
+    appendChangelog({
+        changeType: "inspection",
+        teamCode,
+        division,
+        studentName: "",
+        previousStatus,
+        newStatus: status,
+        source,
+        ...getChangelogDevice(sourceDevice),
+    });
+}
+export function describeSyncDevice(device: SyncDevice): string {
+    const shortId = device.id.slice(0, 8);
+    return device.role === "hub" ? `Hub (${shortId})` : `Device (${shortId})`;
+}
+function getChangelogDevice(device: SyncDevice | null | undefined): Pick<ChangelogChange, "deviceId" | "deviceName"> {
+    if (device === null) return { deviceId: "", deviceName: "Unknown device" };
+    const localDevice: SyncDevice = { id: state.deviceId, role: "hub" };
+    const sourceDevice = device || localDevice;
+    return {
+        deviceId: sourceDevice.id,
+        deviceName: device ? describeSyncDevice(sourceDevice) : "Hub (this device)",
+    };
+}
+function appendChangelog(change: ChangelogChange): void {
+    state.changelog.push(createChangelogEntry(state.eventId, change, new Date(), {
+        id: state.deviceId,
+        name: "Hub (this device)",
+    }));
+}
+function saveChangelog(): void {
+    localStorage.setItem("attendance-changelog", JSON.stringify(state.changelog));
 }
