@@ -297,7 +297,7 @@ core.results.addEventListener("click", (event) => {
 core.resetButton.addEventListener("click", async () => {
     if (core.state.accessLevel !== "confidential") return;
     const confirmed = await core.confirmPopup(
-        "Delete all saved attendance and inspection data for this event? This cannot be undone.",
+        "Delete all saved attendance, inspection data, and notes for this event? This cannot be undone.",
         { title: "Reset event data?", confirmLabel: "Delete", destructive: true },
     );
     if (!confirmed) return;
@@ -332,6 +332,7 @@ core.resetButton.addEventListener("click", async () => {
     Object.keys(core.state.inspection)
         .filter((key) => key.startsWith(eventKeyPrefix))
         .forEach((key) => { delete core.state.inspection[key]; });
+    core.resetEventNotes();
     core.saveAttendance();
     core.saveInspection();
     app.render();

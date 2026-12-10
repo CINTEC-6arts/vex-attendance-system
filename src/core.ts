@@ -429,6 +429,27 @@ export function mergeEventNotes(notes: SyncNotes): void {
         void broadcastLiveSnapshotCallback();
     }
 }
+export function resetEventNotes(): void {
+    let changed = false;
+    Object.entries(state.teamNotes).forEach(([key, entry]) => {
+        if (entry.eventId !== state.eventId
+            || (entry.division !== "ES" && entry.division !== "MS")) return;
+        const division = entry.division === "ES" ? Division.ES : Division.MS;
+        state.teamNotes[key] = createNoteEntry(entry.teamCode, division, "");
+        changed = true;
+    });
+    Object.entries(state.studentNotes).forEach(([key, entry]) => {
+        if (entry.eventId !== state.eventId
+            || (entry.division !== "ES" && entry.division !== "MS")) return;
+        const division = entry.division === "ES" ? Division.ES : Division.MS;
+        state.studentNotes[key] = createNoteEntry(entry.teamCode, division, "", entry.studentName);
+        changed = true;
+    });
+    if (!changed) return;
+    localStorage.setItem("team-notes", JSON.stringify(state.teamNotes));
+    localStorage.setItem("student-notes", JSON.stringify(state.studentNotes));
+    if (state.accessLevel === "confidential") void broadcastLiveSnapshotCallback();
+}
 export function isTeamInspected(teamCode: string, division: Division): boolean {
     return state.inspection[inspectionKey(teamCode, division)] === InspectionStatus.INSPECTED;
 }
