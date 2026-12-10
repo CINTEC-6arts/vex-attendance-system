@@ -52,7 +52,7 @@ export type EventDefinition = {
     label: string;
 };
 export type SyncPayload = {
-    v: 2;
+    v: 3;
     e: string;
     h: string;
     s: string;
@@ -63,10 +63,10 @@ export type SyncDevice = {
     role: "hub" | "device";
 };
 export type ParsedSyncPayload = {
-    v?: number;
+    v?: 3;
     e?: string;
     h?: string;
-    s?: string | Array<[number, AttendanceStatus]>;
+    s?: string;
     d?: SyncDevice;
 };
 export type LiveOfferPayload = {

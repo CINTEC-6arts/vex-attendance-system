@@ -23,5 +23,6 @@ containing `attendance.csv` and the selected event's `changelog.csv`. The
 history stays on the device where each change was made; synced status changes
 are recorded locally with their sync source and the sender's device ID. Local
 changes are attributed to `Hub (this device)`. Exported history includes both
-a short device label and full device ID; older sync payloads without device
-identity are labelled `Unknown device`.
+a short device label and full device ID. Sync payloads require device identity;
+older local changelog entries without device identity are labelled
+`Unknown device` in exports.

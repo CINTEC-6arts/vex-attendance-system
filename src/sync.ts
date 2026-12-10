@@ -158,7 +158,7 @@ async function createSyncPayload(): Promise<string> {
     bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
     const packedStatuses = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     const payload: core.SyncPayload = {
-        v: 2,
+        v: 3,
         e: core.state.eventId,
         h: await core.getDatasetHash(),
         s: packedStatuses,
@@ -589,19 +589,21 @@ async function handleLiveQr(raw: string): Promise<boolean> {
 async function applyLiveSnapshot(raw: string, showChanges: boolean = true, initialGuest: boolean = false): Promise<void> {
     requireConfidentialAccess();
     const payload = JSON.parse(raw) as core.ParsedSyncPayload;
-    const sourceDevice = isSyncDevice(payload.d) ? payload.d : null;
-    const validPayload = payload.e === core.state.eventId
-        && typeof payload.h === "string"
-        && ((payload.v === 2 && typeof payload.s === "string")
-            || (payload.v === 1 && Array.isArray(payload.s)));
-    if (!validPayload) throw new Error("This live sync snapshot is not valid for the selected event.");
+    if (
+        payload.v !== 3
+        || payload.e !== core.state.eventId
+        || typeof payload.h !== "string"
+        || typeof payload.s !== "string"
+        || !isSyncDevice(payload.d)
+    ) {
+        throw new Error("This live sync snapshot is not valid for the selected event.");
+    }
+    const sourceDevice = payload.d;
     if (payload.h !== await core.getDatasetHash()) {
         throw new Error("The live sync data.csv fingerprint does not match this device.");
     }
 
-    const statuses = payload.v === 2
-        ? decodePackedStatuses(payload.s as string)
-        : payload.s as Array<[number, core.AttendanceStatus]>;
+    const statuses = decodePackedStatuses(payload.s);
     const overridden: string[] = [];
     let changedCount = 0;
     const incomingStatuses = new Map<number, core.AttendanceStatus>();
@@ -659,23 +661,23 @@ async function applySyncPayload(raw: string, liveInitial: boolean = false): Prom
         return;
     }
     const payload = JSON.parse(raw) as core.ParsedSyncPayload;
-    const sourceDevice = isSyncDevice(payload.d) ? payload.d : null;
-    const validPayload = payload.e === core.state.eventId
-        && typeof payload.h === "string"
-        && ((payload.v === 2 && typeof payload.s === "string")
-            || (payload.v === 1 && Array.isArray(payload.s)));
-    if (!validPayload) {
+    if (
+        payload.v !== 3
+        || payload.e !== core.state.eventId
+        || typeof payload.h !== "string"
+        || typeof payload.s !== "string"
+        || !isSyncDevice(payload.d)
+    ) {
         throw new Error("This QR code is not valid for the selected event.");
     }
+    const sourceDevice = payload.d;
     if (payload.h !== await core.getDatasetHash()) {
         throw new Error("The data.csv fingerprint does not match this device.");
     }
     discrepancies.clear();
     pendingSyncChoices.clear();
     const importedCounts = new Map<core.AttendanceStatus, number>(core.attendanceStatuses.map((status) => [status, 0]));
-    const statuses = payload.v === 2
-        ? decodePackedStatuses(payload.s as string)
-        : payload.s as Array<[number, core.AttendanceStatus]>;
+    const statuses = decodePackedStatuses(payload.s);
     statuses.forEach((entry) => {
         if (!Array.isArray(entry) || typeof entry[0] !== "number" || !core.isAttendanceStatus(entry[1]) || !core.state.records[entry[0]]) return;
         const record = core.state.records[entry[0]];
