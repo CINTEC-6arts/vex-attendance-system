@@ -2005,6 +2005,7 @@ mark {
 .team-heading-content {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 92px 2px 40px minmax(0, 1fr);
+    flex: 1 1 0;
     align-items: center;
     gap: 10px;
     min-width: 0;
