@@ -1,12 +1,14 @@
 export type ChangelogEntry = {
     timestamp: string;
     eventId: string;
-    changeType: "attendance" | "inspection";
+    changeType: "attendance" | "inspection" | "team-note" | "student-note";
     teamCode: string;
     division: string;
     studentName: string;
     previousStatus: string;
     newStatus: string;
+    previousNote?: string;
+    newNote?: string;
     source: "manual" | "qr-sync" | "live-sync" | "reset";
     deviceId: string;
     deviceName: string;
@@ -47,6 +49,8 @@ export function createChangelogCsv(entries: ChangelogEntry[], eventName: string)
             "device_name",
             "device_id",
             "source",
+            "previous_note",
+            "new_note",
         ],
         ...entries.map((entry) => [
             eventName,
@@ -60,6 +64,8 @@ export function createChangelogCsv(entries: ChangelogEntry[], eventName: string)
             entry.deviceName || "Unknown device",
             entry.deviceId || "",
             entry.source,
+            entry.previousNote || "",
+            entry.newNote || "",
         ]),
     ];
     return `\uFEFF${rows.map((row) => row.map(escapeCsv).join(",")).join("\r\n")}`;

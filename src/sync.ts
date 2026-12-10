@@ -638,7 +638,7 @@ async function applyLiveSnapshot(raw: string, showChanges: boolean = true, initi
     if (payload.h !== await core.getDatasetHash()) {
         throw new Error("The live sync data.csv fingerprint does not match this device.");
     }
-    core.mergeEventNotes(payload.n);
+    core.mergeEventNotes(payload.n, "live-sync", sourceDevice);
 
     const statuses = decodePackedStatuses(payload.s);
     const overridden: string[] = [];
@@ -725,7 +725,7 @@ async function applySyncPayload(raw: string, liveInitial: boolean = false): Prom
             : "The data.csv fingerprint does not match this device.");
     }
     if (payload.m === "permissive") {
-        core.mergeEventNotes(payload.n);
+        core.mergeEventNotes(payload.n, "qr-sync", payload.d);
         core.renderPreservingScrollCallback();
         await refreshSyncQr();
         core.syncMessage.textContent = "Team notes synced. Share or scan the updated QR code.";
@@ -733,7 +733,7 @@ async function applySyncPayload(raw: string, liveInitial: boolean = false): Prom
     }
     requireConfidentialAccess();
     const sourceDevice = payload.d;
-    core.mergeEventNotes(payload.n);
+    core.mergeEventNotes(payload.n, "qr-sync", sourceDevice);
     discrepancies.clear();
     pendingSyncChoices.clear();
     const importedCounts = new Map<core.AttendanceStatus, number>(core.attendanceStatuses.map((status) => [status, 0]));

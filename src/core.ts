@@ -391,8 +391,12 @@ export function getTeamNote(teamCode: string, division: Division): string {
 }
 export function saveTeamNote(teamCode: string, division: Division, note: string): void {
     const key = teamNoteKey(teamCode, division);
+    const previousNote = state.teamNotes[key]?.note || "";
+    if (previousNote === note) return;
     state.teamNotes[key] = createNoteEntry(teamCode, division, note);
+    appendNoteChangelog("team-note", teamCode, division, "", previousNote, note, "manual");
     localStorage.setItem("team-notes", JSON.stringify(state.teamNotes));
+    saveChangelog();
     if (state.accessLevel === "confidential") void broadcastLiveSnapshotCallback();
 }
 export function getStudentNote(record: RecordEntry): string {
@@ -402,8 +406,12 @@ export function getStudentNote(record: RecordEntry): string {
 export function saveStudentNote(record: RecordEntry, note: string): void {
     if (state.accessLevel !== "confidential") return;
     const key = studentNoteKey(record);
+    const previousNote = state.studentNotes[key]?.note || "";
+    if (previousNote === note) return;
     state.studentNotes[key] = createNoteEntry(record.teamCode, record.division, note, record.name);
+    appendNoteChangelog("student-note", record.teamCode, record.division, record.name, previousNote, note, "manual");
     localStorage.setItem("student-notes", JSON.stringify(state.studentNotes));
+    saveChangelog();
     void broadcastLiveSnapshotCallback();
 }
 export function getEventNotes(): SyncNotes {
@@ -414,7 +422,13 @@ export function getEventNotes(): SyncNotes {
             : [],
     };
 }
-export function mergeEventNotes(notes: SyncNotes): void {
+export function mergeEventNotes(
+    notes: SyncNotes,
+    source: ChangelogChange["source"] = "qr-sync",
+    sourceDevice?: SyncDevice | null,
+): void {
+    const previousTeamNotes = { ...state.teamNotes };
+    const previousStudentNotes = { ...state.studentNotes };
     const teamNotesChanged = mergeNoteEntries(state.teamNotes, notes.teams, state.eventId, false);
     if (teamNotesChanged) {
         localStorage.setItem("team-notes", JSON.stringify(state.teamNotes));
@@ -424,6 +438,21 @@ export function mergeEventNotes(notes: SyncNotes): void {
     if (studentNotesChanged) {
         localStorage.setItem("student-notes", JSON.stringify(state.studentNotes));
     }
+    const teamChangelogChanged = appendMergedNoteChangelog(
+        previousTeamNotes,
+        state.teamNotes,
+        "team-note",
+        source,
+        sourceDevice,
+    );
+    const studentChangelogChanged = appendMergedNoteChangelog(
+        previousStudentNotes,
+        state.studentNotes,
+        "student-note",
+        source,
+        sourceDevice,
+    );
+    if (teamChangelogChanged || studentChangelogChanged) saveChangelog();
     if ((teamNotesChanged || studentNotesChanged) && state.accessLevel === "confidential"
         && !syncRuntime.liveApplyingSnapshot) {
         void broadcastLiveSnapshotCallback();
@@ -431,10 +460,15 @@ export function mergeEventNotes(notes: SyncNotes): void {
 }
 export function resetEventNotes(): void {
     let changed = false;
+    let changelogChanged = false;
     Object.entries(state.teamNotes).forEach(([key, entry]) => {
         if (entry.eventId !== state.eventId
             || (entry.division !== "ES" && entry.division !== "MS")) return;
         const division = entry.division === "ES" ? Division.ES : Division.MS;
+        if (entry.note !== "") {
+            appendNoteChangelog("team-note", entry.teamCode, division, "", entry.note, "", "reset");
+            changelogChanged = true;
+        }
         state.teamNotes[key] = createNoteEntry(entry.teamCode, division, "");
         changed = true;
     });
@@ -442,12 +476,17 @@ export function resetEventNotes(): void {
         if (entry.eventId !== state.eventId
             || (entry.division !== "ES" && entry.division !== "MS")) return;
         const division = entry.division === "ES" ? Division.ES : Division.MS;
+        if (entry.note !== "") {
+            appendNoteChangelog("student-note", entry.teamCode, division, entry.studentName || "", entry.note, "", "reset");
+            changelogChanged = true;
+        }
         state.studentNotes[key] = createNoteEntry(entry.teamCode, division, "", entry.studentName);
         changed = true;
     });
     if (!changed) return;
     localStorage.setItem("team-notes", JSON.stringify(state.teamNotes));
     localStorage.setItem("student-notes", JSON.stringify(state.studentNotes));
+    if (changelogChanged) saveChangelog();
     if (state.accessLevel === "confidential") void broadcastLiveSnapshotCallback();
 }
 export function isTeamInspected(teamCode: string, division: Division): boolean {
@@ -529,6 +568,55 @@ function appendChangelog(change: ChangelogChange): void {
         id: state.deviceId,
         name: "Hub (this device)",
     }));
+}
+function appendNoteChangelog(
+    changeType: "team-note" | "student-note",
+    teamCode: string,
+    division: Division,
+    studentName: string,
+    previousNote: string,
+    newNote: string,
+    source: ChangelogChange["source"],
+    sourceDevice?: SyncDevice | null,
+): void {
+    appendChangelog({
+        changeType,
+        teamCode,
+        division,
+        studentName,
+        previousStatus: "",
+        newStatus: "",
+        previousNote,
+        newNote,
+        source,
+        ...getChangelogDevice(sourceDevice),
+    });
+}
+function appendMergedNoteChangelog(
+    previous: Record<string, NoteEntry>,
+    current: Record<string, NoteEntry>,
+    changeType: "team-note" | "student-note",
+    source: ChangelogChange["source"],
+    sourceDevice?: SyncDevice | null,
+): boolean {
+    let changed = false;
+    Object.entries(current).forEach(([key, entry]) => {
+        if (entry.eventId !== state.eventId || previous[key] === entry) return;
+        const previousNote = previous[key]?.note || "";
+        if (previousNote === entry.note) return;
+        appendNoteChangelog(
+            changeType,
+            entry.teamCode,
+            entry.division === "ES" ? Division.ES : Division.MS,
+            changeType === "student-note" ? entry.studentName || "" : "",
+            previousNote,
+            entry.note,
+            source,
+            sourceDevice,
+        );
+        changed = true;
+    });
+    return changed;
 }
 function saveChangelog(): void {
     localStorage.setItem("attendance-changelog", JSON.stringify(state.changelog));

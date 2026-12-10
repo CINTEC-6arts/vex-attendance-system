@@ -17,8 +17,8 @@ test("changelog entries export as escaped CSV with timestamps and change sources
 
     expect(entry.timestamp).toBe("2026-12-10T12:30:00.000Z");
     expect(createChangelogCsv([entry], "Event 1")).toBe(
-        '\uFEFF"event","timestamp","change_type","team_code","division","student_name","previous_status","new_status","device_name","device_id","source"\r\n'
-        + '"Event 1","2026-12-10T12:30:00.000Z","attendance","1234A","ES","Alex ""A"", Example","unprocessed","present","Hub (this device)","hub-12345678","manual"',
+        '\uFEFF"event","timestamp","change_type","team_code","division","student_name","previous_status","new_status","device_name","device_id","source","previous_note","new_note"\r\n'
+        + '"Event 1","2026-12-10T12:30:00.000Z","attendance","1234A","ES","Alex ""A"", Example","unprocessed","present","Hub (this device)","hub-12345678","manual","",""',
     );
 
     const archive = unzipSync(zipSync({
@@ -29,6 +29,24 @@ test("changelog entries export as escaped CSV with timestamps and change sources
     const downloadedChangelog = new TextDecoder().decode(archive["changelog.csv"]);
     expect(downloadedChangelog).toContain('"previous_status","new_status","device_name","device_id","source"');
     expect(downloadedChangelog).toContain('"unprocessed","present","Hub (this device)","hub-12345678","manual"');
+});
+
+test("note changes export previous and new note text", () => {
+    const entry = createChangelogEntry("event-1", {
+        changeType: "student-note",
+        teamCode: "1234A",
+        division: "ES",
+        studentName: "Alex Example",
+        previousStatus: "",
+        newStatus: "",
+        previousNote: 'Needs "follow-up"',
+        newNote: "Reviewed",
+        source: "qr-sync",
+    });
+
+    expect(createChangelogCsv([entry], "Event 1")).toContain(
+        '"student-note","1234A","ES","Alex Example","","","Unknown device","","qr-sync","Needs ""follow-up""","Reviewed"',
+    );
 });
 
 test("legacy entries without device identity export with an unknown-device label", () => {
