@@ -85,12 +85,9 @@
     padding: 2px 6px 2px 2px;
     border: 1px solid transparent;
     border-radius: 9px;
-    text-align: left;
-    cursor: pointer;
 }
 
 .team-note-control.has-note {
-    justify-content: flex-start;
     gap: 3px;
     padding: 0 12px 0 0;
     border-color: rgba(255, 255, 255, .16);
@@ -99,7 +96,7 @@
 }
 
 .team-note-control.has-note:hover,
-.team-note-control.has-note:focus-visible {
+.team-note-control.has-note:focus-within {
     border-color: var(--accent);
     background: rgba(8, 13, 24, .68);
 }
@@ -174,45 +171,43 @@
 
 .person-note-control {
     display: flex;
-    align-items: center;
-    justify-content: flex-start;
+    align-items: flex-end;
     gap: 6px;
-    width: auto;
+    width: fit-content;
     max-width: 100%;
     min-width: 0;
     padding: 2px;
     border: 1px solid transparent;
     border-radius: 9px;
-    text-align: left;
-    cursor: pointer;
 }
 
 .person-note-control.has-note {
-    flex: 0 1 auto;
-    width: auto;
-    height: auto;
-    min-height: 36px;
-    justify-content: flex-start;
     gap: 3px;
     padding: 0 12px 0 0;
     border-color: rgba(255, 255, 255, .16);
     background: rgba(8, 13, 24, .46);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .24);
     backdrop-filter: blur(5px) saturate(.8);
 }
 
 .person-note-control.has-note:hover,
-.person-note-control.has-note:focus-visible {
+.person-note-control.has-note:focus-within {
     border-color: var(--accent);
     background: rgba(8, 13, 24, .68);
 }
 
-.person-note-control.has-note .material-symbols-outlined {
+.person-note-control.has-note .note-edit-button {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
     color: var(--accent);
 }
 
-.person-note-control:hover .material-symbols-outlined,
-.person-note-control:focus-visible .material-symbols-outlined {
-    color: var(--accent);
+.person-note-control.has-note .note-edit-button:hover,
+.person-note-control.has-note .note-edit-button:focus-visible {
+    border-color: transparent;
+    background: rgba(8, 13, 24, .68);
 }
 
 .person-note-control.has-note .person-note {
@@ -2129,20 +2124,18 @@ mark {
 }
 
 .team-heading-content .team-note-button {
-    display: flex;
-    flex: 0 1 auto;
-    width: auto;
+    flex: 0 0 36px;
+    width: 36px;
     min-width: 36px;
-    height: auto;
-    min-height: 36px;
+    height: 36px;
     border-color: transparent;
     background: transparent;
     color: var(--muted);
-    text-align: left;
-    cursor: pointer;
 }
 
-.team-note-control.has-note {
+.team-note-control.has-note .team-note-button {
+    border-color: transparent;
+    background: transparent;
     color: var(--accent);
 }
 
@@ -2150,17 +2143,16 @@ mark {
     color: var(--accent);
 }
 
-.team-note-control:hover,
-.team-note-control:focus-visible {
+.team-note-control .team-note-button:hover,
+.team-note-control .team-note-button:focus-visible {
     border-color: transparent;
     background: color-mix(in srgb, var(--accent) 12%, transparent);
     color: var(--accent);
 }
 
-.team-note-control.has-note:hover,
-.team-note-control.has-note:focus-visible {
-    border-color: var(--accent);
-    background: rgba(8, 13, 24, .68);
+.team-note-control.has-note .team-note-button:hover,
+.team-note-control.has-note .team-note-button:focus-visible {
+    background: transparent;
 }
 
 .team-note-preview {
