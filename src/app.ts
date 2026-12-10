@@ -857,8 +857,7 @@ export function render(): void {
                     core.child<HTMLElement>(person, ".person-meta").textContent = `${display(record.school)} · ${display(record.dob)}`;
                     const studentNote = core.getStudentNote(record);
                     const studentNoteElement = core.child<HTMLElement>(person, ".person-note");
-                    studentNoteElement.textContent = studentNote;
-                    studentNoteElement.hidden = !studentNote;
+                    studentNoteElement.textContent = studentNote || "No notes yet";
                     const noteButton = core.child<HTMLButtonElement>(person, "[data-student-note]");
                     noteButton.dataset.team = record.teamCode;
                     noteButton.dataset.division = record.division;

@@ -419,6 +419,9 @@
                             <h2 class="team-code"></h2>
                             <span class="team-total"></span>
                             <span class="team-note-preview" hidden></span>
+                            <button class="team-action team-note-button" type="button" title="Edit team notes" aria-label="Edit team notes" data-team-note>
+                                <span class="material-symbols-outlined" aria-hidden="true">edit_note</span>
+                            </button>
                         </div>
                         <span class="team-actions" aria-label="Set attendance for entire team">
                             <button class="team-action unprocessed" type="button" title="Mark entire team unprocessed" aria-label="Mark entire team unprocessed" data-team-status="unprocessed">
@@ -448,9 +451,6 @@
                             >
                                 <span class="material-symbols-outlined" aria-hidden="true">fact_check</span>
                             </button>
-                            <button class="team-action team-note-button" type="button" title="Edit team notes" aria-label="Edit team notes" data-team-note>
-                                <span class="material-symbols-outlined" aria-hidden="true">edit_note</span>
-                            </button>
                         </span>
                     </div>
                 </div>
@@ -465,14 +465,16 @@
             <article class="person-row">
                 <div class="person-image-frame">
                     <img class="person-image" alt="" draggable="false" />
-                    <button class="note-edit-button" type="button" aria-label="Edit student notes" title="Edit student notes" data-student-note>
-                        <span class="material-symbols-outlined" aria-hidden="true">edit</span>
-                    </button>
                 </div>
                 <span class="person-info">
                     <span class="person-name"></span>
                     <span class="person-meta"></span>
-                    <span class="person-note" hidden></span>
+                    <span class="person-note-row">
+                        <span class="person-note"></span>
+                        <button class="note-edit-button" type="button" aria-label="Edit student notes" title="Edit student notes" data-student-note>
+                            <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+                        </button>
+                    </span>
                     <span class="status-placeholder"></span>
                 </span>
             </article>

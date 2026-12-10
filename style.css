@@ -83,12 +83,9 @@
 }
 
 .note-edit-button {
-    position: absolute;
-    z-index: 2;
-    top: 8px;
-    right: 8px;
     display: inline-grid;
     place-items: center;
+    flex: 0 0 36px;
     width: 36px;
     height: 36px;
     padding: 0;
@@ -116,11 +113,20 @@
 
 .person-note {
     display: block;
-    margin: -4px 0 12px;
+    min-width: 0;
+    flex: 1 1 auto;
+    margin: 0;
     color: var(--muted);
     font-size: 13px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+}
+
+.person-note-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: -4px 0 12px;
 }
 
 body {
@@ -2017,6 +2023,13 @@ mark {
     font-weight: 500;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.team-heading-content .team-note-button {
+    flex: 0 0 36px;
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
 }
 
 .team-status-tallies {
