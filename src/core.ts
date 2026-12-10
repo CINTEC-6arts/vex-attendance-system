@@ -38,9 +38,11 @@ export type RecordEntry = {
     division: Division;
     organisation: string;
     name: string;
-    dob: string;
     school: string;
     image: string;
+    submittedStudentProof: string;
+    submittedConsentForm: string;
+    eligibleForDivision: string;
 };
 export type InspectionTeam = {
     teamCode: string;

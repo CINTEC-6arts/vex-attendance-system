@@ -194,7 +194,7 @@ function parseCSV(text: string): core.RecordEntry[] {
     if (rows.length < 2) throw new Error("CSV does not contain any records.");
 
     const headers = rows[0].map((header) => header.replace(/^\uFEFF/, "").toLowerCase());
-    const requiredHeaders = ["team_code", "division", "organisation", "name", "dob", "school", "image"];
+    const requiredHeaders = ["team_code", "division", "organisation", "name", "school", "image"];
     const missingHeaders = requiredHeaders.filter((header) => !headers.includes(header));
     if (missingHeaders.length) throw new Error(`CSV is missing columns: ${missingHeaders.join(", ")}.`);
 
@@ -210,9 +210,11 @@ function parseCSV(text: string): core.RecordEntry[] {
             division: division as core.Division,
             organisation: record.organisation,
             name: record.name,
-            dob: record.dob,
             school: record.school,
             image: record.image,
+            submittedStudentProof: record.submittedstudentproof || "",
+            submittedConsentForm: record.submittedconsentform || "",
+            eligibleForDivision: record.eligiblefordivision || "",
         };
     });
 }
@@ -862,7 +864,7 @@ export function render(): void {
                     person.dataset.division = record.division;
                     person.dataset.personName = record.name;
                     highlightText(person.querySelector(".person-name")!, record.name, query);
-                    core.child<HTMLElement>(person, ".person-meta").textContent = `${display(record.school)} · ${display(record.dob)}`;
+                    core.child<HTMLElement>(person, ".person-meta").textContent = display(record.school);
                     const studentNote = core.getStudentNote(record);
                     const noteControl = core.child<HTMLButtonElement>(person, "[data-student-note]");
                     noteControl.classList.toggle("has-note", Boolean(studentNote));

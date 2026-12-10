@@ -17,10 +17,10 @@ test("permissive archive contains only distinct team inspection data", async () 
         fs.writeFileSync(
             path.join(eventDir, "data.csv"),
             [
-                "team_code,division,organisation,name,dob,school,image",
-                '0001A,ES,"Organisation, One",Private Student,jan2020,Private School,photo.png',
-                '0001A,ES,"Organisation, One",Another Student,feb2020,Private School,photo.png',
-                "0002B,MS,Organisation Two,Third Student,mar2020,Private School,photo.png",
+                "team_code,division,organisation,name,dob,school,image,submittedStudentProof,submittedConsentForm,eligibleForDivision",
+                '0001A,ES,"Organisation, One",Private Student,private-dob-1,Private School,photo.png,yes,no,yes',
+                '0001A,ES,"Organisation, One",Another Student,private-dob-2,Private School,photo.png,no,yes,yes',
+                "0002B,MS,Organisation Two,Third Student,private-dob-3,Private School,photo.png,yes,yes,no",
             ].join("\n"),
         );
         fs.writeFileSync(path.join(eventDir, "images", "photo.png"), "private image");
@@ -59,8 +59,31 @@ test("permissive archive contains only distinct team inspection data", async () 
             "confidential-test-password",
         );
         await extractTarGz(confidentialTar, confidentialExtracted);
-        expect(fs.readFileSync(path.join(confidentialExtracted, "data.csv"), "utf8"))
-            .toContain("Private Student");
+        const confidentialCsv = fs.readFileSync(path.join(confidentialExtracted, "data.csv"), "utf8");
+        const confidentialRows = parseCSVRows(confidentialCsv);
+        expect(confidentialRows[0]).toEqual([
+            "team_code",
+            "division",
+            "organisation",
+            "name",
+            "school",
+            "image",
+            "submittedStudentProof",
+            "submittedConsentForm",
+            "eligibleForDivision",
+        ]);
+        expect(confidentialRows[1]).toEqual([
+            "0001A",
+            "ES",
+            "Organisation, One",
+            "Private Student",
+            "Private School",
+            "photo.png",
+            "yes",
+            "no",
+            "yes",
+        ]);
+        expect(confidentialCsv).not.toContain("private-dob");
         expect(fs.existsSync(path.join(confidentialExtracted, "images", "photo.png"))).toBe(true);
     } finally {
         fs.rmSync(root, { recursive: true, force: true });

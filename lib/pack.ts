@@ -65,6 +65,19 @@ function createInspectionCsv(text: string): string {
     ].join("\n");
 }
 
+function createConfidentialCsv(text: string): string {
+    const rows = parseCSVRows(text);
+    if (rows.length < 2) throw new Error("CSV does not contain any records.");
+    const headers = rows[0].map((header) => header.replace(/^\uFEFF/, "").toLowerCase());
+    const dobIndex = headers.indexOf("dob");
+    const includedColumns = headers.map((_, index) => index).filter((index) => index !== dobIndex);
+    const quote = (value: string): string => /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+    return [
+        includedColumns.map((index) => quote(rows[0][index])).join(","),
+        ...rows.slice(1).map((row) => includedColumns.map((index) => quote(row[index] || "")).join(",")),
+    ].join("\n");
+}
+
 export async function pack(eventData: UnpackedEventData, UNPACKED_DIR: string, PACKED_DIR: string): Promise<PackedEventData> {
     const eventDirPath = path.join(UNPACKED_DIR, eventData.dirName);
     if (!fs.existsSync(eventDirPath)) throw new Error(`Directory ${eventDirPath} does not exist.`);
@@ -79,13 +92,28 @@ export async function pack(eventData: UnpackedEventData, UNPACKED_DIR: string, P
     }
 
     fs.mkdirSync(PACKED_DIR, { recursive: true });
-    const confidential = await packArchive(
-        eventData,
-        eventDirPath,
-        PACKED_DIR,
-        "confidential",
-        eventData.confidentialPassword,
-    );
+    const confidentialDir = fs.mkdtempSync(path.join(PACKED_DIR, `${eventData.dirName}-confidential-`));
+    let confidential: PackedEventArchive;
+    try {
+        const sourceDataPath = path.join(eventDirPath, "data.csv");
+        fs.cpSync(eventDirPath, confidentialDir, {
+            recursive: true,
+            filter: (source) => path.resolve(source) !== path.resolve(sourceDataPath),
+        });
+        fs.writeFileSync(
+            path.join(confidentialDir, "data.csv"),
+            createConfidentialCsv(fs.readFileSync(sourceDataPath, "utf8")),
+        );
+        confidential = await packArchive(
+            eventData,
+            confidentialDir,
+            PACKED_DIR,
+            "confidential",
+            eventData.confidentialPassword,
+        );
+    } finally {
+        fs.rmSync(confidentialDir, { recursive: true, force: true });
+    }
     let permissive: PackedEventArchive | null = null;
     if (eventData.permissivePassword) {
         const inspectionDir = fs.mkdtempSync(path.join(PACKED_DIR, `${eventData.dirName}-inspection-`));
