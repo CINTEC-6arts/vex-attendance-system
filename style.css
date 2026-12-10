@@ -90,8 +90,15 @@
 .team-note-control.has-note {
     gap: 3px;
     padding: 0 12px 0 0;
-    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    border-color: rgba(255, 255, 255, .16);
+    background: rgba(8, 13, 24, .46);
+    backdrop-filter: blur(5px) saturate(.8);
+}
+
+.team-note-control.has-note:hover,
+.team-note-control.has-note:focus-within {
+    border-color: var(--accent);
+    background: rgba(8, 13, 24, .68);
 }
 
 [data-confidential-only][hidden] {
@@ -101,16 +108,16 @@
 .note-edit-button {
     display: inline-grid;
     place-items: center;
-    flex: 0 0 32px;
-    width: 32px;
-    height: 32px;
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
     padding: 0;
-    border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
-    border-radius: 7px;
-    background: color-mix(in srgb, var(--surface-panel-deep) 46%, transparent);
-    color: var(--accent);
-    box-shadow: none;
-    backdrop-filter: blur(3px);
+    border: 1px solid rgba(255, 255, 255, .16);
+    border-radius: 8px;
+    background: rgba(8, 13, 24, .46);
+    color: var(--ink);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .24);
+    backdrop-filter: blur(5px) saturate(.8);
     cursor: pointer;
 }
 
@@ -118,7 +125,7 @@
 .note-edit-button:focus-visible,
 .note-edit-button.has-note {
     border-color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 16%, var(--surface-panel-deep));
+    background: rgba(8, 13, 24, .68);
     color: var(--accent);
 }
 
@@ -177,14 +184,20 @@
 .person-note-control.has-note {
     gap: 3px;
     padding: 0 12px 0 0;
-    border-color: color-mix(in srgb, var(--accent) 38%, transparent);
-    background: color-mix(in srgb, var(--accent) 9%, transparent);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, .16);
-    backdrop-filter: blur(3px);
+    border-color: rgba(255, 255, 255, .16);
+    background: rgba(8, 13, 24, .46);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .24);
+    backdrop-filter: blur(5px) saturate(.8);
+}
+
+.person-note-control.has-note:hover,
+.person-note-control.has-note:focus-within {
+    border-color: var(--accent);
+    background: rgba(8, 13, 24, .68);
 }
 
 .person-note-control.has-note .note-edit-button {
-    border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+    border-color: transparent;
     background: transparent;
     box-shadow: none;
     backdrop-filter: none;
@@ -193,7 +206,8 @@
 
 .person-note-control.has-note .note-edit-button:hover,
 .person-note-control.has-note .note-edit-button:focus-visible {
-    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    border-color: transparent;
+    background: rgba(8, 13, 24, .68);
 }
 
 .person-note-control.has-note .person-note {
@@ -2110,10 +2124,10 @@ mark {
 }
 
 .team-heading-content .team-note-button {
-    flex: 0 0 32px;
-    width: 32px;
-    min-width: 32px;
-    height: 32px;
+    flex: 0 0 36px;
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
     border-color: transparent;
     background: transparent;
     color: var(--muted);
@@ -2134,6 +2148,11 @@ mark {
     border-color: transparent;
     background: color-mix(in srgb, var(--accent) 12%, transparent);
     color: var(--accent);
+}
+
+.team-note-control.has-note .team-note-button:hover,
+.team-note-control.has-note .team-note-button:focus-visible {
+    background: transparent;
 }
 
 .team-note-preview {
