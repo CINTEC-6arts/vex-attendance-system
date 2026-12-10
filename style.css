@@ -243,7 +243,7 @@
 }
 
 .person-note-control.has-note .material-symbols-outlined {
-    color: var(--accent);
+    color: var(--white);
 }
 
 .person-note-control:hover .material-symbols-outlined,
@@ -252,7 +252,7 @@
 }
 
 .person-note-control.has-note .person-note {
-    color: var(--accent);
+    color: var(--white);
 }
 
 body {
