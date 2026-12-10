@@ -467,6 +467,9 @@
             <article class="person-row">
                 <div class="person-image-frame">
                     <img class="person-image" alt="" draggable="false" />
+                    <span class="person-image-placeholder" role="img" aria-label="No student image available" hidden>
+                        <span class="material-symbols-outlined" aria-hidden="true">person</span>
+                    </span>
                     <div class="person-note-overlay">
                         <button class="note-edit-button person-note-control" type="button" aria-label="Edit student notes" title="Edit student notes" data-student-note>
                             <span class="material-symbols-outlined" aria-hidden="true">edit_note</span>
@@ -477,6 +480,7 @@
                 <span class="person-info">
                     <span class="person-name"></span>
                     <span class="person-meta"></span>
+                    <span class="person-warnings" aria-label="Student warnings" hidden></span>
                     <span class="status-placeholder"></span>
                 </span>
             </article>

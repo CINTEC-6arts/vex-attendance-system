@@ -7,11 +7,19 @@ enable both tiers. A permissive password cannot be configured without a
 confidential password.
 
 The build produces separate encrypted archives for the two tiers. The
-confidential archive contains the full event data and images. The permissive
+confidential archive contains student/event data and images, but excludes
+dates of birth from the packed `data.csv`. Other source columns, including
+proof-submission and division-eligibility fields, are retained. The permissive
 archive contains only `inspection.csv`, with each team's
 code, division, and organisation; it contains no student names, attendance
 details, dates of birth, schools, or images. If `permissivePassword` is `null`,
 no inspection-only archive is generated for that event.
+
+When these fields are present, the confidential interface shows compact
+warnings for students explicitly marked ineligible or missing proof/consent.
+Blank eligibility is treated as unknown, and older event data without the
+submission fields does not produce warnings. Blank school and image values are
+handled without preventing the event from loading.
 
 Keep event passwords in the private event-data configuration and use different
 passwords for each access tier. Rebuild the site with `bun run build` after

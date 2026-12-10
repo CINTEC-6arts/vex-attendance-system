@@ -5,6 +5,7 @@ import {
     WrongPasswordError,
 } from "./packedData";
 import { parseCSVRows } from "../lib/csv";
+import { getStudentWarnings } from "../lib/studentWarnings";
 import type { PackedEventData } from "../lib/types";
 
 const packedEvents = new Map<string, PackedEventData>();
@@ -212,9 +213,15 @@ function parseCSV(text: string): core.RecordEntry[] {
             name: record.name,
             school: record.school,
             image: record.image,
-            submittedStudentProof: record.submittedstudentproof || "",
-            submittedConsentForm: record.submittedconsentform || "",
-            eligibleForDivision: record.eligiblefordivision || "",
+            submittedStudentProof: headers.includes("submittedstudentproof")
+                ? record.submittedstudentproof
+                : undefined,
+            submittedConsentForm: headers.includes("submittedconsentform")
+                ? record.submittedconsentform
+                : undefined,
+            eligibleForDivision: headers.includes("eligiblefordivision")
+                ? record.eligiblefordivision
+                : undefined,
         };
     });
 }
@@ -324,7 +331,9 @@ async function loadEventData(requiredTier?: core.AccessLevel) {
     const csv = files.get("data.csv");
     if (!csv) throw new Error(`Archive for ${event.eventName} does not contain data.csv.`);
     const records = parseCSV(await csv.text());
-    const imageUrls = [...new Set(records.map((record) => `${assetPaths.images}${encodeURIComponent(record.image)}`))];
+    const imageUrls = [...new Set(records
+        .filter((record) => record.image)
+        .map((record) => `${assetPaths.images}${encodeURIComponent(record.image)}`))];
     const failedImages: string[] = [];
     core.loadingProgress.value = 2;
     core.loadingProgress.max = imageUrls.length + 2;
@@ -854,17 +863,46 @@ export function render(): void {
                     const person = core.personTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
                     const currentStatus = core.getAttendanceStatus(record);
                     person.classList.add(currentStatus);
-                    const imageUrl = `${getAssetPaths(core.state.eventId).images}${encodeURIComponent(record.image)}`;
-                    const displayImageUrl = core.preloadedImages.get(imageUrl) || imageUrl;
                     const imageFrame = core.child<HTMLElement>(person, ".person-image-frame");
-                    imageFrame.style.setProperty("--person-image-url", `url("${displayImageUrl}")`);
-                    core.child<HTMLImageElement>(imageFrame, ".person-image").src = displayImageUrl;
-                    core.child<HTMLImageElement>(person, ".person-image").alt = display(record.name);
+                    const image = core.child<HTMLImageElement>(imageFrame, ".person-image");
+                    const imagePlaceholder = core.child<HTMLElement>(imageFrame, ".person-image-placeholder");
+                    image.hidden = !record.image;
+                    imagePlaceholder.hidden = Boolean(record.image);
+                    if (record.image) {
+                        const imageUrl = `${getAssetPaths(core.state.eventId).images}${encodeURIComponent(record.image)}`;
+                        const displayImageUrl = core.preloadedImages.get(imageUrl) || imageUrl;
+                        imageFrame.style.setProperty("--person-image-url", `url("${displayImageUrl}")`);
+                        image.src = displayImageUrl;
+                        image.alt = display(record.name);
+                    }
                     person.dataset.teamCode = record.teamCode;
                     person.dataset.division = record.division;
                     person.dataset.personName = record.name;
                     highlightText(person.querySelector(".person-name")!, record.name, query);
                     core.child<HTMLElement>(person, ".person-meta").textContent = display(record.school);
+                    const studentWarnings = getStudentWarnings(record);
+                    const warningContainer = core.child<HTMLElement>(person, ".person-warnings");
+                    const warnings: Array<{ key: keyof typeof studentWarnings; label: string; description: string }> = [
+                        { key: "ineligible", label: "Ineligible", description: `Not eligible for the ${record.division} division` },
+                        { key: "studentProofMissing", label: "Proof missing", description: "Student proof has not been submitted" },
+                        { key: "consentFormMissing", label: "Consent missing", description: "Consent form has not been submitted" },
+                    ];
+                    warningContainer.replaceChildren(...warnings
+                        .filter(({ key }) => studentWarnings[key])
+                        .map(({ label, description }) => {
+                            const badge = document.createElement("span");
+                            badge.className = "person-warning";
+                            badge.title = description;
+                            badge.setAttribute("role", "note");
+                            badge.setAttribute("aria-label", description);
+                            const icon = document.createElement("span");
+                            icon.className = "material-symbols-outlined";
+                            icon.setAttribute("aria-hidden", "true");
+                            icon.textContent = "warning";
+                            badge.append(icon, document.createTextNode(label));
+                            return badge;
+                        }));
+                    warningContainer.hidden = !warningContainer.childElementCount;
                     const studentNote = core.getStudentNote(record);
                     const noteControl = core.child<HTMLButtonElement>(person, "[data-student-note]");
                     noteControl.classList.toggle("has-note", Boolean(studentNote));

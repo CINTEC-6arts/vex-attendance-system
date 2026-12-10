@@ -20,7 +20,7 @@ test("permissive archive contains only distinct team inspection data", async () 
                 "team_code,division,organisation,name,dob,school,image,submittedStudentProof,submittedConsentForm,eligibleForDivision",
                 '0001A,ES,"Organisation, One",Private Student,private-dob-1,Private School,photo.png,yes,no,yes',
                 '0001A,ES,"Organisation, One",Another Student,private-dob-2,Private School,photo.png,no,yes,yes',
-                "0002B,MS,Organisation Two,Third Student,private-dob-3,Private School,photo.png,yes,yes,no",
+                "0002B,MS,Organisation Two,Third Student,private-dob-3,,,yes,yes,",
             ].join("\n"),
         );
         fs.writeFileSync(path.join(eventDir, "images", "photo.png"), "private image");
@@ -82,6 +82,17 @@ test("permissive archive contains only distinct team inspection data", async () 
             "yes",
             "no",
             "yes",
+        ]);
+        expect(confidentialRows[3]).toEqual([
+            "0002B",
+            "MS",
+            "Organisation Two",
+            "Third Student",
+            "",
+            "",
+            "yes",
+            "yes",
+            "",
         ]);
         expect(confidentialCsv).not.toContain("private-dob");
         expect(fs.existsSync(path.join(confidentialExtracted, "images", "photo.png"))).toBe(true);

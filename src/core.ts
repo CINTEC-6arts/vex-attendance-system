@@ -40,9 +40,9 @@ export type RecordEntry = {
     name: string;
     school: string;
     image: string;
-    submittedStudentProof: string;
-    submittedConsentForm: string;
-    eligibleForDivision: string;
+    submittedStudentProof?: string;
+    submittedConsentForm?: string;
+    eligibleForDivision?: string;
 };
 export type InspectionTeam = {
     teamCode: string;

@@ -2437,6 +2437,10 @@ mark {
     -webkit-user-drag: none;
 }
 
+.person-image[hidden] {
+    display: none;
+}
+
 .person-info {
     display: block;
     padding: 16px;
@@ -2454,6 +2458,54 @@ mark {
     margin: 4px 0 14px;
     color: var(--muted);
     font-size: 13px;
+}
+
+.person-warnings {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin: -4px 0 12px;
+}
+
+.person-warnings[hidden] {
+    display: none;
+}
+
+.person-warning {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 3px 7px;
+    border: 1px solid var(--warning-border);
+    border-radius: 999px;
+    background: rgba(255, 209, 102, .1);
+    color: var(--warning);
+    font-size: 11px;
+    font-weight: 650;
+    line-height: 1.25;
+}
+
+.person-warning .material-symbols-outlined {
+    flex: 0 0 auto;
+    font-size: 14px;
+}
+
+.person-image-placeholder {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+    pointer-events: none;
+}
+
+.person-image-placeholder[hidden] {
+    display: none;
+}
+
+.person-image-placeholder .material-symbols-outlined {
+    font-size: 42px;
 }
 
 .status-controls {
