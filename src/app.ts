@@ -859,6 +859,7 @@ export function render(): void {
                     const studentNoteElement = core.child<HTMLElement>(person, ".person-note");
                     studentNoteElement.textContent = studentNote;
                     studentNoteElement.hidden = !studentNote;
+                    studentNoteElement.title = studentNote;
                     const noteButton = core.child<HTMLButtonElement>(person, "[data-student-note]");
                     noteButton.dataset.team = record.teamCode;
                     noteButton.dataset.division = record.division;

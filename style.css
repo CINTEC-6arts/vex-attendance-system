@@ -83,19 +83,17 @@
 }
 
 .note-edit-button {
-    position: absolute;
-    z-index: 2;
-    top: 8px;
-    right: 8px;
     display: inline-grid;
     place-items: center;
+    flex: 0 0 36px;
     width: 36px;
     height: 36px;
     padding: 0;
-    border: 1px solid var(--line-bright);
-    border-radius: 9px;
-    background: color-mix(in srgb, var(--surface-panel-deep) 88%, transparent);
+    border: 1px solid rgba(255, 255, 255, .24);
+    border-radius: 8px;
+    background: rgba(8, 13, 24, .72);
     color: var(--ink);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .35);
     cursor: pointer;
 }
 
@@ -103,6 +101,7 @@
 .note-edit-button:focus-visible,
 .note-edit-button.has-note {
     border-color: var(--accent);
+    background: rgba(8, 13, 24, .92);
     color: var(--accent);
 }
 
@@ -115,12 +114,35 @@
 }
 
 .person-note {
-    display: block;
-    margin: -4px 0 12px;
-    color: var(--muted);
+    display: -webkit-box;
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    color: var(--white);
     font-size: 13px;
+    line-height: 1.35;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, .9);
+}
+
+.person-note[hidden] {
+    display: none;
+}
+
+.person-note-overlay {
+    position: absolute;
+    z-index: 2;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    padding: 24px 10px 10px;
+    background: linear-gradient(transparent, rgba(5, 9, 17, .88) 45%);
 }
 
 body {

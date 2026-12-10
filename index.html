@@ -467,14 +467,16 @@
             <article class="person-row">
                 <div class="person-image-frame">
                     <img class="person-image" alt="" draggable="false" />
-                    <button class="note-edit-button" type="button" aria-label="Edit student notes" title="Edit student notes" data-student-note>
-                        <span class="material-symbols-outlined" aria-hidden="true">edit_note</span>
-                    </button>
+                    <div class="person-note-overlay">
+                        <span class="person-note" hidden></span>
+                        <button class="note-edit-button" type="button" aria-label="Edit student notes" title="Edit student notes" data-student-note>
+                            <span class="material-symbols-outlined" aria-hidden="true">edit_note</span>
+                        </button>
+                    </div>
                 </div>
                 <span class="person-info">
                     <span class="person-name"></span>
                     <span class="person-meta"></span>
-                    <span class="person-note" hidden></span>
                     <span class="status-placeholder"></span>
                 </span>
             </article>
