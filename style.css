@@ -2003,15 +2003,28 @@ mark {
 }
 
 .team-heading-content {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 92px 2px 40px minmax(0, 1fr);
     align-items: center;
     gap: 10px;
     min-width: 0;
 }
 
-.team-note-preview {
+.team-heading .team-code {
+    grid-column: 1;
     overflow: hidden;
-    max-width: min(32vw, 360px);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.team-heading .team-total {
+    grid-column: 2;
+}
+
+.team-note-preview {
+    grid-column: 5;
+    min-width: 0;
+    overflow: hidden;
     color: var(--muted);
     font-size: 13px;
     font-weight: 500;
@@ -2020,13 +2033,13 @@ mark {
 }
 
 .team-heading-content .team-notes-divider {
-    flex: 0 0 2px;
+    grid-column: 3;
     width: 2px;
     height: 26px;
 }
 
 .team-heading-content .team-note-button {
-    flex: 0 0 36px;
+    grid-column: 4;
     width: 36px;
     min-width: 36px;
     height: 36px;
