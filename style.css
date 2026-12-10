@@ -93,17 +93,17 @@
 }
 
 .team-note-control.has-note {
-    gap: 3px;
-    padding: 0 12px 0 0;
+    gap: 6px;
+    padding: 3px 14px 3px 6px;
     border-color: rgba(255, 255, 255, .16);
-    background: rgba(8, 13, 24, .46);
+    background: rgba(8, 13, 24, .3);
     backdrop-filter: blur(5px) saturate(.8);
 }
 
 .team-note-control.has-note:hover,
 .team-note-control.has-note:focus-visible {
     border-color: var(--accent);
-    background: rgba(8, 13, 24, .68);
+    background: rgba(8, 13, 24, .5);
 }
 
 [data-confidential-only][hidden] {
@@ -192,10 +192,10 @@
 }
 
 .person-note-control.has-note {
-    gap: 3px;
-    padding: 0 12px 0 0;
+    gap: 6px;
+    padding: 3px 14px 3px 6px;
     border-color: rgba(255, 255, 255, .16);
-    background: rgba(8, 13, 24, .46);
+    background: rgba(8, 13, 24, .3);
     box-shadow: 0 1px 4px rgba(0, 0, 0, .24);
     backdrop-filter: blur(5px) saturate(.8);
 }
@@ -203,7 +203,7 @@
 .person-note-control.has-note:hover,
 .person-note-control.has-note:focus-visible {
     border-color: var(--accent);
-    background: rgba(8, 13, 24, .68);
+    background: rgba(8, 13, 24, .5);
 }
 
 .person-note-control.has-note .material-symbols-outlined {
@@ -2135,7 +2135,7 @@ mark {
     min-width: 36px;
     height: auto;
     min-height: 36px;
-    padding: 2px 6px 2px 2px;
+    padding: 3px 14px 3px 6px;
     border-color: transparent;
     background: transparent;
     color: var(--muted);
@@ -2147,7 +2147,7 @@ mark {
 
 .team-heading-content .team-note-button.has-note {
     border-color: rgba(255, 255, 255, .16);
-    background: rgba(8, 13, 24, .46);
+    background: rgba(8, 13, 24, .3);
     color: var(--accent);
 }
 
@@ -2165,7 +2165,7 @@ mark {
 .team-note-control.has-note:hover,
 .team-note-control.has-note:focus-visible {
     border-color: var(--accent);
-    background: rgba(8, 13, 24, .68);
+    background: rgba(8, 13, 24, .5);
 }
 
 .team-note-preview {
