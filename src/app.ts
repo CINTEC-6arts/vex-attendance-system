@@ -62,7 +62,7 @@ function requestEventPassword(event: PackedEventData, confidentialOnly: boolean 
             ? `Enter the confidential password for ${event.eventName} to unlock full attendance records.`
             : event.access.permissive
                 ? `Enter an access password for ${event.eventName}. The confidential password opens full attendance records; the permissive password opens inspection-only information.`
-            : `Enter the confidential password to open full attendance records for ${event.eventName}.`;
+                : `Enter the confidential password to open full attendance records for ${event.eventName}.`;
         core.passwordInput.value = "";
         core.passwordProgress.hidden = true;
         core.passwordInput.disabled = false;
@@ -888,8 +888,8 @@ export function render(): void {
                     const warningContainer = core.child<HTMLElement>(person, ".person-warnings");
                     const warnings: Array<{ key: keyof typeof studentWarnings; label: string; description: string }> = [
                         { key: "overage", label: "Overage", description: "Outside the division age range" },
-                        { key: "studentProofMissing", label: "Proof missing", description: "Student proof has not been submitted" },
-                        { key: "consentFormMissing", label: "Consent missing", description: "Consent form has not been submitted" },
+                        { key: "studentProofMissing", label: "Student proof missing", description: "Student proof has not been submitted" },
+                        { key: "consentFormMissing", label: "Consent form missing", description: "Consent form has not been submitted" },
                     ];
                     warningContainer.replaceChildren(...warnings
                         .filter(({ key }) => studentWarnings[key])
