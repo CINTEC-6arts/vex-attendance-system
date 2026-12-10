@@ -89,11 +89,12 @@
     width: 36px;
     height: 36px;
     padding: 0;
-    border: 1px solid rgba(255, 255, 255, .24);
+    border: 1px solid rgba(255, 255, 255, .16);
     border-radius: 8px;
-    background: rgba(8, 13, 24, .72);
+    background: rgba(8, 13, 24, .46);
     color: var(--ink);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, .35);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .24);
+    backdrop-filter: blur(5px) saturate(.8);
     cursor: pointer;
 }
 
@@ -101,7 +102,7 @@
 .note-edit-button:focus-visible,
 .note-edit-button.has-note {
     border-color: var(--accent);
-    background: rgba(8, 13, 24, .92);
+    background: rgba(8, 13, 24, .68);
     color: var(--accent);
 }
 
@@ -140,9 +141,10 @@
     left: 0;
     display: flex;
     align-items: flex-end;
+    justify-content: flex-start;
     gap: 8px;
-    padding: 24px 10px 10px;
-    background: linear-gradient(transparent, rgba(5, 9, 17, .58) 45%);
+    padding: 10px;
+    background: linear-gradient(transparent, rgba(5, 9, 17, .4));
 }
 
 body {
