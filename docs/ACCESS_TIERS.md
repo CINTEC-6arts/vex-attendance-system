@@ -26,3 +26,9 @@ changes are attributed to `Hub (this device)`. Exported history includes both
 a short device label and full device ID. Sync payloads require device identity;
 older local changelog entries without device identity are labelled
 `Unknown device` in exports.
+
+Team notes are available in both access tiers, while student notes are
+confidential-only. Confidential QR and live sync carry both kinds of notes.
+Permissive QR sync carries team notes only and rejects confidential snapshots,
+so it cannot expose student notes or attendance statuses. Attendance exports
+include both team and student notes.

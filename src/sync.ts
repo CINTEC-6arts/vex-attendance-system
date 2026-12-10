@@ -37,6 +37,26 @@ function isSyncDevice(value: unknown): value is core.SyncDevice {
         && (device.role === "hub" || device.role === "device");
 }
 
+function isSyncNotes(value: unknown): value is core.SyncNotes {
+    if (!value || typeof value !== "object") return false;
+    const notes = value as { teams?: unknown; students?: unknown };
+    const isEntry = (entry: unknown): entry is core.NoteEntry => {
+        if (!entry || typeof entry !== "object") return false;
+        const note = entry as Partial<core.NoteEntry>;
+        return typeof note.eventId === "string"
+            && typeof note.teamCode === "string"
+            && (note.division === core.Division.ES || note.division === core.Division.MS)
+            && typeof note.note === "string"
+            && typeof note.updatedAt === "string"
+            && typeof note.deviceId === "string"
+            && (note.studentName === undefined || typeof note.studentName === "string");
+    };
+    return Array.isArray(notes.teams)
+        && notes.teams.every(isEntry)
+        && Array.isArray(notes.students)
+        && notes.students.every(isEntry);
+}
+
 function requireConfidentialAccess(): void {
     if (core.state.accessLevel !== "confidential") {
         throw new Error("Attendance sync is only available with confidential access.");
@@ -147,25 +167,37 @@ function backToSyncMethods(fromQr: boolean): void {
 }
 
 async function createSyncPayload(): Promise<string> {
-    requireConfidentialAccess();
-    if (!core.state.eventId || !core.state.records.length) throw new Error("Select an event before syncing.");
+    if (!core.state.accessLevel) throw new Error("Enter an event password before syncing.");
+    if (!core.state.eventId) throw new Error("Select an event before syncing.");
+    if (core.state.accessLevel === "confidential" && !core.state.records.length) {
+        throw new Error("Select an event before syncing.");
+    }
+    if (core.state.accessLevel === "permissive" && !core.state.teams.length) {
+        throw new Error("Select an event before syncing team notes.");
+    }
     const bytes = new Uint8Array(Math.ceil(core.state.records.length / 4));
-    core.state.records.forEach((record, index) => {
-        const statusCode = core.statusCodes[core.getAttendanceStatus(record)];
-        bytes[Math.floor(index / 4)] |= statusCode << ((index % 4) * 2);
-    });
+    if (core.state.accessLevel === "confidential") {
+        core.state.records.forEach((record, index) => {
+            const statusCode = core.statusCodes[core.getAttendanceStatus(record)];
+            bytes[Math.floor(index / 4)] |= statusCode << ((index % 4) * 2);
+        });
+    }
     let binary = "";
     bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
     const packedStatuses = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     const payload: core.SyncPayload = {
-        v: 3,
+        v: 5,
+        m: core.state.accessLevel,
         e: core.state.eventId,
-        h: await core.getDatasetHash(),
-        s: packedStatuses,
+        h: core.state.accessLevel === "confidential"
+            ? await core.getDatasetHash()
+            : await core.getInspectionDatasetHash(),
+        s: core.state.accessLevel === "confidential" ? packedStatuses : "",
         d: {
             id: core.state.deviceId,
             role: liveRole === LiveSyncRole.HOST ? "hub" : "device",
         },
+        n: core.getEventNotes(),
     };
     return JSON.stringify(payload);
 }
@@ -462,6 +494,7 @@ async function createLiveHostOffer(): Promise<void> {
 }
 
 async function joinLiveHostOffer(raw: string, compressed: boolean = false): Promise<void> {
+    requireConfidentialAccess();
     const payload = (compressed
         ? await decompressLiveQrPayload(raw, true)
         : JSON.parse(raw)) as core.LiveOfferPayload;
@@ -543,6 +576,7 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
 }
 
 async function acceptLiveHostAnswer(raw: string, compressed: boolean = false): Promise<void> {
+    requireConfidentialAccess();
     if (liveRole !== LiveSyncRole.HOST) throw new Error("This device is not hosting live sync.");
     const payload = (compressed
         ? await decompressLiveQrPayload(raw, true)
@@ -590,11 +624,13 @@ async function applyLiveSnapshot(raw: string, showChanges: boolean = true, initi
     requireConfidentialAccess();
     const payload = JSON.parse(raw) as core.ParsedSyncPayload;
     if (
-        payload.v !== 3
+        payload.v !== 5
+        || payload.m !== "confidential"
         || payload.e !== core.state.eventId
         || typeof payload.h !== "string"
         || typeof payload.s !== "string"
         || !isSyncDevice(payload.d)
+        || !isSyncNotes(payload.n)
     ) {
         throw new Error("This live sync snapshot is not valid for the selected event.");
     }
@@ -602,6 +638,7 @@ async function applyLiveSnapshot(raw: string, showChanges: boolean = true, initi
     if (payload.h !== await core.getDatasetHash()) {
         throw new Error("The live sync data.csv fingerprint does not match this device.");
     }
+    core.mergeEventNotes(payload.n);
 
     const statuses = decodePackedStatuses(payload.s);
     const overridden: string[] = [];
@@ -654,26 +691,49 @@ async function applyLiveSnapshot(raw: string, showChanges: boolean = true, initi
 }
 
 async function applySyncPayload(raw: string, liveInitial: boolean = false): Promise<void> {
-    requireConfidentialAccess();
     if (await handleLiveQr(raw)) return;
     if (raw.startsWith(liveSnapshotPrefix)) {
+        requireConfidentialAccess();
         await receiveLiveSnapshot(raw.slice(liveSnapshotPrefix.length));
         return;
     }
     const payload = JSON.parse(raw) as core.ParsedSyncPayload;
     if (
-        payload.v !== 3
+        payload.v !== 5
+        || (payload.m !== "confidential" && payload.m !== "permissive")
         || payload.e !== core.state.eventId
         || typeof payload.h !== "string"
         || typeof payload.s !== "string"
         || !isSyncDevice(payload.d)
+        || !isSyncNotes(payload.n)
     ) {
         throw new Error("This QR code is not valid for the selected event.");
     }
-    const sourceDevice = payload.d;
-    if (payload.h !== await core.getDatasetHash()) {
-        throw new Error("The data.csv fingerprint does not match this device.");
+    if (!core.state.accessLevel) throw new Error("Enter an event password before syncing.");
+    if (core.state.accessLevel === "permissive" && payload.m !== "permissive") {
+        throw new Error("Permissive access can only receive team-note syncs.");
     }
+    if (payload.m === "permissive" && (payload.s !== "" || payload.n.students.length > 0)) {
+        throw new Error("This team-note sync contains restricted attendance or student data.");
+    }
+    const expectedHash = payload.m === "permissive"
+        ? await core.getInspectionDatasetHash()
+        : await core.getDatasetHash();
+    if (payload.h !== expectedHash) {
+        throw new Error(payload.m === "permissive"
+            ? "The inspection data fingerprint does not match this device."
+            : "The data.csv fingerprint does not match this device.");
+    }
+    if (payload.m === "permissive") {
+        core.mergeEventNotes(payload.n);
+        core.renderPreservingScrollCallback();
+        await refreshSyncQr();
+        core.syncMessage.textContent = "Team notes synced. Share or scan the updated QR code.";
+        return;
+    }
+    requireConfidentialAccess();
+    const sourceDevice = payload.d;
+    core.mergeEventNotes(payload.n);
     discrepancies.clear();
     pendingSyncChoices.clear();
     const importedCounts = new Map<core.AttendanceStatus, number>(core.attendanceStatuses.map((status) => [status, 0]));
@@ -801,7 +861,13 @@ core.regenerateLiveQrButton.addEventListener("click", () => {
     });
 });
 core.syncAttendanceButton.addEventListener("click", () => {
-    if (core.state.accessLevel !== "confidential") return;
+    if (!core.state.accessLevel) return;
+    if (core.state.accessLevel === "permissive") {
+        void openQrSync().catch((syncError) => {
+            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+        });
+        return;
+    }
     core.syncMethodDialog.showModal();
 });
 

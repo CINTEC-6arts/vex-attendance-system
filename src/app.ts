@@ -251,6 +251,11 @@ function updateAccessControls(): void {
     document.querySelectorAll<HTMLElement>("[data-confidential-only]").forEach((element) => {
         element.hidden = !confidential;
     });
+    core.syncAttendanceButton.hidden = !core.state.accessLevel;
+    const syncLabel = confidential ? "Sync attendance and notes" : "Sync team notes";
+    core.syncAttendanceButton.setAttribute("aria-label", syncLabel);
+    core.syncAttendanceButton.title = syncLabel;
+    core.query<HTMLButtonElement>("#choose-live-sync").hidden = !confidential;
     core.retryConfidentialAccessButton.hidden = !event?.access.permissive
         || (core.state.accessLevel === "permissive" && confidentialRetryUsed)
         || !core.state.accessLevel;
@@ -480,6 +485,20 @@ function appendHeadingTally(container: HTMLElement, status: string, count: numbe
     container.append(tally);
 }
 
+function configureTeamNotes(group: HTMLElement, teamCode: string, division: core.Division): void {
+    const note = core.getTeamNote(teamCode, division);
+    const preview = core.child<HTMLElement>(group, ".team-note-preview");
+    preview.textContent = note;
+    preview.hidden = !note;
+    preview.title = note;
+    const button = core.child<HTMLButtonElement>(group, "[data-team-note]");
+    button.dataset.team = teamCode;
+    button.dataset.division = division;
+    button.classList.toggle("has-note", Boolean(note));
+    button.setAttribute("aria-label", note ? `Edit team notes for ${teamCode}` : `Add team notes for ${teamCode}`);
+    button.title = note ? "Edit team notes" : "Add team notes";
+}
+
 function renderInspectionOnly(): void {
     const query = core.state.query.toLowerCase();
     const selectedDivisions = [...core.divisionFilter.querySelectorAll<HTMLInputElement>("input:checked")]
@@ -546,6 +565,7 @@ function renderInspectionOnly(): void {
                 group.dataset.teamKey = `${team.teamCode}|${team.division}`;
                 core.child<HTMLElement>(group, ".team-code").textContent = `${team.teamCode} · ${team.division}`;
                 core.child<HTMLElement>(group, ".team-total").remove();
+                configureTeamNotes(group, team.teamCode, team.division);
                 const teamHeading = core.child<HTMLElement>(group, ".team-heading");
                 teamHeading.removeAttribute("role");
                 teamHeading.removeAttribute("tabindex");
@@ -768,6 +788,7 @@ export function render(): void {
                 group.style.setProperty("--team-gradient", getTeamGradient(teamRecords));
                 highlightText(core.child<HTMLElement>(group, ".team-code"), `${team} · ${division}`, query);
                 core.child<HTMLElement>(group, ".team-total").textContent = `${records.length} ${records.length === 1 ? "person" : "people"}`;
+                configureTeamNotes(group, team, division as core.Division);
                 const inspectionStatus = core.getTeamInspectionStatus(team, division as core.Division);
                 group.classList.toggle("inspected", inspectionStatus === core.InspectionStatus.INSPECTED);
                 group.classList.toggle("partially-inspected", inspectionStatus === core.InspectionStatus.PARTIALLY_INSPECTED);
@@ -808,12 +829,12 @@ export function render(): void {
                 group.classList.toggle("collapsed", !isExpanded);
                 teamHeading.setAttribute("aria-expanded", String(isExpanded));
                 teamHeading.addEventListener("click", (event) => {
-                    if ((event.target as Element).closest("[data-team-status], [data-team-inspection]")) return;
+                    if ((event.target as Element).closest("[data-team-status], [data-team-inspection], [data-team-note]")) return;
                     setTeamExpanded(group, group.classList.contains("collapsed"));
                     updateToggleTeamsButton();
                 });
                 teamHeading.addEventListener("keydown", (event) => {
-                    if ((event.target as Element).closest("[data-team-status], [data-team-inspection]")) return;
+                    if ((event.target as Element).closest("[data-team-status], [data-team-inspection], [data-team-note]")) return;
                     if (event.key !== "Enter" && event.key !== " ") return;
                     event.preventDefault();
                     teamHeading.click();
@@ -834,6 +855,19 @@ export function render(): void {
                     person.dataset.personName = record.name;
                     highlightText(person.querySelector(".person-name")!, record.name, query);
                     core.child<HTMLElement>(person, ".person-meta").textContent = `${display(record.school)} · ${display(record.dob)}`;
+                    const studentNote = core.getStudentNote(record);
+                    const studentNoteElement = core.child<HTMLElement>(person, ".person-note");
+                    studentNoteElement.textContent = studentNote;
+                    studentNoteElement.hidden = !studentNote;
+                    const noteButton = core.child<HTMLButtonElement>(person, "[data-student-note]");
+                    noteButton.dataset.team = record.teamCode;
+                    noteButton.dataset.division = record.division;
+                    noteButton.dataset.studentName = record.name;
+                    noteButton.classList.toggle("has-note", Boolean(studentNote));
+                    noteButton.setAttribute("aria-label", studentNote
+                        ? `Edit notes for ${record.name}`
+                        : `Add notes for ${record.name}`);
+                    noteButton.title = studentNote ? "Edit student notes" : "Add student notes";
                     core.child<HTMLElement>(person, ".status-placeholder").replaceWith(createStatusButtons(record, currentStatus));
                     membersContent.append(person);
                 });
@@ -967,7 +1001,7 @@ export async function retryConfidentialAccess(): Promise<void> {
     if (core.state.accessLevel === "confidential") {
         const confirmed = await core.confirmPopup(
             "Permissive mode hides student information, but saved attendance statuses and student names in this device's changelog will remain stored locally. Continue?",
-            { title: "Switch to permissive mode?", confirmLabel: "Switch mode" },
+            { title: "Switch to permissive mode?", confirmLabel: "Switch" },
         );
         if (!confirmed) return;
         const teams = new Map<string, core.InspectionTeam>();

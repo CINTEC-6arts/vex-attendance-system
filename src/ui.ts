@@ -3,6 +3,41 @@ import { createChangelogCsv } from "../lib/changelog";
 import { zipSync } from "fflate";
 import * as core from "./core";
 
+function requestNoteText(title: string, initialValue: string): Promise<string | null> {
+    core.noteDialogTitle.textContent = title;
+    core.noteInput.value = initialValue;
+    core.noteDialog.showModal();
+    core.noteInput.focus();
+
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = (note: string | null): void => {
+            if (settled) return;
+            settled = true;
+            core.noteDialog.close();
+            core.noteForm.removeEventListener("submit", onSubmit);
+            core.cancelNoteButton.removeEventListener("click", onCancel);
+            core.closeNoteButton.removeEventListener("click", onCancel);
+            core.noteDialog.removeEventListener("cancel", onDialogCancel);
+            resolve(note);
+        };
+        const onSubmit = (event: SubmitEvent): void => {
+            event.preventDefault();
+            finish(core.noteInput.value.trim());
+        };
+        const onCancel = (): void => finish(null);
+        const onDialogCancel = (event: Event): void => {
+            event.preventDefault();
+            onCancel();
+        };
+
+        core.noteForm.addEventListener("submit", onSubmit);
+        core.cancelNoteButton.addEventListener("click", onCancel);
+        core.closeNoteButton.addEventListener("click", onCancel);
+        core.noteDialog.addEventListener("cancel", onDialogCancel);
+    });
+}
+
 core.searchInput.addEventListener("input", (event) => {
     core.state.query = (event.target as HTMLInputElement).value.trim();
     core.renderPreservingScrollCallback();
@@ -156,6 +191,40 @@ core.toggleTeamsButton.addEventListener("click", () => {
 });
 
 core.results.addEventListener("click", (event) => {
+    const noteButton = (event.target as Element).closest<HTMLButtonElement>("[data-student-note], [data-team-note]");
+    if (noteButton) {
+        const teamCode = noteButton.dataset.team;
+        const division = noteButton.dataset.division;
+        if (!teamCode || (division !== core.Division.ES && division !== core.Division.MS)) return;
+        if (noteButton.hasAttribute("data-team-note")) {
+            if (!core.state.accessLevel) return;
+            void requestNoteText(
+                `Team notes · ${teamCode} ${division}`,
+                core.getTeamNote(teamCode, division),
+            ).then((note) => {
+                if (note === null) return;
+                core.saveTeamNote(teamCode, division, note);
+                app.render();
+            });
+            return;
+        }
+        if (core.state.accessLevel !== "confidential") return;
+        const studentName = noteButton.dataset.studentName;
+        const record = core.state.records.find((item) =>
+            item.teamCode === teamCode
+            && item.division === division
+            && item.name === studentName
+        );
+        if (!record) return;
+        void requestNoteText(`Student notes · ${record.name}`, core.getStudentNote(record))
+            .then((note) => {
+                if (note === null) return;
+                core.saveStudentNote(record, note);
+                app.render();
+            });
+        return;
+    }
+
     const inspectionButton = (event.target as Element).closest<HTMLButtonElement>("[data-team-inspection]");
     if (inspectionButton) {
         if (!core.state.accessLevel) return;
@@ -276,6 +345,8 @@ core.exportAttendanceButton.addEventListener("click", () => {
             "student_name",
             "date_of_birth",
             "school",
+            "student_note",
+            "team_note",
             "attendance_status",
             "inspection_status",
         ],
@@ -287,6 +358,8 @@ core.exportAttendanceButton.addEventListener("click", () => {
             record.name,
             record.dob,
             record.school,
+            core.getStudentNote(record),
+            core.getTeamNote(record.teamCode, record.division),
             core.getAttendanceStatus(record),
             core.getTeamInspectionStatus(record.teamCode, record.division),
         ]),

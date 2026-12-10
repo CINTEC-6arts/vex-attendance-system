@@ -38,7 +38,7 @@
                             <button id="reset-attendance" class="action-button secondary danger icon-action" type="button" aria-label="Reset event data" title="Reset event data" data-confidential-only hidden>
                                 <span class="material-symbols-outlined" aria-hidden="true">delete</span>
                             </button>
-                            <button id="sync-attendance" class="clear-filters icon-action" type="button" aria-label="Sync attendance" title="Sync attendance" data-confidential-only hidden>
+                            <button id="sync-attendance" class="clear-filters icon-action" type="button" aria-label="Sync attendance" title="Sync attendance" hidden>
                                 <span class="material-symbols-outlined" aria-hidden="true">sync</span>
                             </button>
                             <span id="live-sync-indicator" class="live-sync-indicator" hidden aria-label="Live sync inactive" title="Live sync inactive">
@@ -342,6 +342,21 @@
                 </div>
             </div>
         </dialog>
+        <dialog id="note-dialog" class="error-dialog note-dialog">
+            <form id="note-form" class="error-dialog-content">
+                <button id="close-note" class="clear-filters icon-action sync-close" type="button" aria-label="Close notes" title="Close notes">
+                    <span class="material-symbols-outlined" aria-hidden="true">close</span>
+                </button>
+                <span class="material-symbols-outlined error-dialog-icon confirm-dialog-icon" aria-hidden="true">edit_note</span>
+                <h2 id="note-dialog-title">Notes</h2>
+                <label class="password-input-label" for="note-input">Brief notes</label>
+                <textarea id="note-input" class="note-input" maxlength="280" rows="4" placeholder="Add a note (up to 280 characters)"></textarea>
+                <div class="error-dialog-actions">
+                    <button id="cancel-note" class="action-button secondary error-dialog-action" type="button">Cancel</button>
+                    <button class="action-button error-dialog-action confirm-dialog-accept primary" type="submit">Save notes</button>
+                </div>
+            </form>
+        </dialog>
         <dialog id="live-sync-success-dialog" class="sync-success-dialog">
             <div class="sync-success-dialog-content">
                 <button id="close-live-sync-success" class="clear-filters icon-action sync-close" type="button" aria-label="Close success message" title="Close success message">
@@ -403,6 +418,7 @@
                         <div class="team-heading-content">
                             <h2 class="team-code"></h2>
                             <span class="team-total"></span>
+                            <span class="team-note-preview" hidden></span>
                         </div>
                         <span class="team-actions" aria-label="Set attendance for entire team">
                             <button class="team-action unprocessed" type="button" title="Mark entire team unprocessed" aria-label="Mark entire team unprocessed" data-team-status="unprocessed">
@@ -432,6 +448,9 @@
                             >
                                 <span class="material-symbols-outlined" aria-hidden="true">fact_check</span>
                             </button>
+                            <button class="team-action team-note-button" type="button" title="Edit team notes" aria-label="Edit team notes" data-team-note>
+                                <span class="material-symbols-outlined" aria-hidden="true">edit_note</span>
+                            </button>
                         </span>
                     </div>
                 </div>
@@ -446,10 +465,14 @@
             <article class="person-row">
                 <div class="person-image-frame">
                     <img class="person-image" alt="" draggable="false" />
+                    <button class="note-edit-button" type="button" aria-label="Edit student notes" title="Edit student notes" data-student-note>
+                        <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+                    </button>
                 </div>
                 <span class="person-info">
                     <span class="person-name"></span>
                     <span class="person-meta"></span>
+                    <span class="person-note" hidden></span>
                     <span class="status-placeholder"></span>
                 </span>
             </article>

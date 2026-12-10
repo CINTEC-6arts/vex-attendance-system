@@ -1,5 +1,6 @@
 
 import { createChangelogEntry, type ChangelogChange, type ChangelogEntry } from "../lib/changelog";
+import { mergeNoteEntries, type NoteEntry } from "../lib/notes";
 
 declare global {
     interface BarcodeDetectorOptions {
@@ -46,28 +47,37 @@ export type InspectionTeam = {
     division: Division;
     organisation: string;
 };
+export type { NoteEntry } from "../lib/notes";
+export type SyncNotes = {
+    teams: NoteEntry[];
+    students: NoteEntry[];
+};
 export type AccessLevel = "confidential" | "permissive";
 export type EventDefinition = {
     id: string;
     label: string;
 };
 export type SyncPayload = {
-    v: 3;
+    v: 5;
+    m: AccessLevel;
     e: string;
     h: string;
     s: string;
     d: SyncDevice;
+    n: SyncNotes;
 };
 export type SyncDevice = {
     id: string;
     role: "hub" | "device";
 };
 export type ParsedSyncPayload = {
-    v?: 3;
+    v?: 5;
+    m?: AccessLevel;
     e?: string;
     h?: string;
     s?: string;
     d?: SyncDevice;
+    n?: SyncNotes;
 };
 export type LiveOfferPayload = {
     t: "webrtc-offer";
@@ -121,6 +131,8 @@ export const state = {
     attendance: JSON.parse(localStorage.getItem("attendance-status") || "{}") as Record<string, AttendanceStatus>,
     inspection: JSON.parse(localStorage.getItem("inspection-status") || "{}") as Record<string, InspectionStatus>,
     changelog: JSON.parse(localStorage.getItem("attendance-changelog") || "[]") as ChangelogEntry[],
+    teamNotes: JSON.parse(localStorage.getItem("team-notes") || "{}") as Record<string, NoteEntry>,
+    studentNotes: JSON.parse(localStorage.getItem("student-notes") || "{}") as Record<string, NoteEntry>,
     deviceId: localStorage.getItem("attendance-device-id") || crypto.randomUUID(),
 };
 localStorage.setItem("attendance-device-id", state.deviceId);
@@ -150,6 +162,12 @@ export const error = query<HTMLElement>("#error");
 export const errorDialog = query<HTMLDialogElement>("#error-dialog");
 export const errorDialogMessage = query<HTMLElement>("#error-dialog-message");
 export const errorDialogActions = query<HTMLElement>("#error-dialog-actions");
+export const noteDialog = query<HTMLDialogElement>("#note-dialog");
+export const noteForm = query<HTMLFormElement>("#note-form");
+export const noteDialogTitle = query<HTMLElement>("#note-dialog-title");
+export const noteInput = query<HTMLTextAreaElement>("#note-input");
+export const cancelNoteButton = query<HTMLButtonElement>("#cancel-note");
+export const closeNoteButton = query<HTMLButtonElement>("#close-note");
 export const retryErrorButton = query<HTMLButtonElement>("#retry-error");
 export const cancelErrorButton = query<HTMLButtonElement>("#cancel-error");
 export const closeErrorButton = query<HTMLButtonElement>("#close-error");
@@ -321,6 +339,27 @@ export async function getDatasetHash(): Promise<string> {
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
     return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+export async function getInspectionDatasetHash(): Promise<string> {
+    const teams = new Map<string, InspectionTeam>();
+    const source = state.accessLevel === "permissive"
+        ? state.teams
+        : state.records.map((record) => ({
+            teamCode: record.teamCode,
+            division: record.division,
+            organisation: record.organisation,
+        }));
+    source.forEach((team) => {
+        teams.set(`${team.teamCode}|${team.division}|${team.organisation}`, team);
+    });
+    const compare = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0;
+    const canonical = JSON.stringify([...teams.values()].sort((a, b) =>
+        compare(a.teamCode, b.teamCode)
+        || compare(a.division, b.division)
+        || compare(a.organisation, b.organisation)
+    ));
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+    return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 export function attendanceKey(record: RecordEntry): string {
     return `${state.eventId}:${record.teamCode}:${record.division}:${record.name}`;
 }
@@ -329,6 +368,66 @@ export function getAttendanceStatus(record: RecordEntry): AttendanceStatus {
 }
 export function inspectionKey(teamCode: string, division: Division): string {
     return `${state.eventId}:${teamCode}:${division}`;
+}
+function createNoteEntry(teamCode: string, division: Division, note: string, studentName?: string): NoteEntry {
+    return {
+        eventId: state.eventId,
+        teamCode,
+        division,
+        ...(studentName ? { studentName } : {}),
+        note,
+        updatedAt: new Date().toISOString(),
+        deviceId: state.deviceId,
+    };
+}
+function teamNoteKey(teamCode: string, division: Division): string {
+    return JSON.stringify([state.eventId, teamCode, division]);
+}
+function studentNoteKey(record: RecordEntry): string {
+    return JSON.stringify([state.eventId, record.teamCode, record.division, record.name]);
+}
+export function getTeamNote(teamCode: string, division: Division): string {
+    return state.teamNotes[teamNoteKey(teamCode, division)]?.note || "";
+}
+export function saveTeamNote(teamCode: string, division: Division, note: string): void {
+    const key = teamNoteKey(teamCode, division);
+    state.teamNotes[key] = createNoteEntry(teamCode, division, note);
+    localStorage.setItem("team-notes", JSON.stringify(state.teamNotes));
+    if (state.accessLevel === "confidential") void broadcastLiveSnapshotCallback();
+}
+export function getStudentNote(record: RecordEntry): string {
+    if (state.accessLevel !== "confidential") return "";
+    return state.studentNotes[studentNoteKey(record)]?.note || "";
+}
+export function saveStudentNote(record: RecordEntry, note: string): void {
+    if (state.accessLevel !== "confidential") return;
+    const key = studentNoteKey(record);
+    state.studentNotes[key] = createNoteEntry(record.teamCode, record.division, note, record.name);
+    localStorage.setItem("student-notes", JSON.stringify(state.studentNotes));
+    void broadcastLiveSnapshotCallback();
+}
+export function getEventNotes(): SyncNotes {
+    return {
+        teams: Object.values(state.teamNotes).filter((entry) => entry.eventId === state.eventId),
+        students: state.accessLevel === "confidential"
+            ? Object.values(state.studentNotes).filter((entry) => entry.eventId === state.eventId)
+            : [],
+    };
+}
+export function mergeEventNotes(notes: SyncNotes): void {
+    const teamNotesChanged = mergeNoteEntries(state.teamNotes, notes.teams, state.eventId, false);
+    if (teamNotesChanged) {
+        localStorage.setItem("team-notes", JSON.stringify(state.teamNotes));
+    }
+    const studentNotesChanged = state.accessLevel === "confidential"
+        && mergeNoteEntries(state.studentNotes, notes.students, state.eventId, true);
+    if (studentNotesChanged) {
+        localStorage.setItem("student-notes", JSON.stringify(state.studentNotes));
+    }
+    if ((teamNotesChanged || studentNotesChanged) && state.accessLevel === "confidential"
+        && !syncRuntime.liveApplyingSnapshot) {
+        void broadcastLiveSnapshotCallback();
+    }
 }
 export function isTeamInspected(teamCode: string, division: Division): boolean {
     return state.inspection[inspectionKey(teamCode, division)] === InspectionStatus.INSPECTED;
