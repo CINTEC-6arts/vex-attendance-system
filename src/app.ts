@@ -495,6 +495,7 @@ function configureTeamNotes(group: HTMLElement, teamCode: string, division: core
         notePreview.className = "team-note-preview";
         notePreview.textContent = note;
         notePreview.title = note;
+        notePreview.hidden = false;
         if (!preview) noteControl.append(notePreview);
     } else {
         preview?.remove();
@@ -871,6 +872,7 @@ export function render(): void {
                         notePreview.className = "person-note";
                         notePreview.textContent = studentNote;
                         notePreview.title = studentNote;
+                        notePreview.hidden = false;
                         if (!studentNoteElement) noteControl.append(notePreview);
                     } else {
                         studentNoteElement?.remove();

@@ -96,6 +96,10 @@
     display: grid;
     place-items: center;
     gap: 0;
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
     padding: 0;
 }
 
@@ -109,6 +113,12 @@
 
 .team-note-control.has-note:hover,
 .team-note-control.has-note:focus-visible {
+    border-color: var(--accent);
+    background: rgba(8, 13, 24, .5);
+}
+
+.team-heading-content .team-note-control:not(.has-note):hover,
+.team-heading-content .team-note-control:not(.has-note):focus-visible {
     border-color: var(--accent);
     background: rgba(8, 13, 24, .5);
 }
@@ -202,6 +212,8 @@
     display: grid;
     place-items: center;
     gap: 0;
+    width: 36px;
+    height: 36px;
     padding: 0;
 }
 
@@ -219,6 +231,12 @@
 
 .person-note-control.has-note:hover,
 .person-note-control.has-note:focus-visible {
+    border-color: var(--accent);
+    background: rgba(8, 13, 24, .5);
+}
+
+.person-note-control:not(.has-note):hover,
+.person-note-control:not(.has-note):focus-visible {
     border-color: var(--accent);
     background: rgba(8, 13, 24, .5);
 }
@@ -2166,10 +2184,10 @@ mark {
     display: grid;
     place-items: center;
     gap: 0;
-    width: 40px;
-    min-width: 40px;
-    height: 40px;
-    min-height: 40px;
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
     padding: 0;
 }
 
