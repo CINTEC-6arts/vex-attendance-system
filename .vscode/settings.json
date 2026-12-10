@@ -1,5 +1,13 @@
 {
     "liveServer.settings.root": "/dist",
+    "json.schemas": [
+        {
+            "fileMatch": [
+                "/vex-attendance-system-data/dataList.json"
+            ],
+            "url": "./vex-attendance-system-data/dataList.schema.json"
+        }
+    ],
     "cSpell.words": [
         "jsqr",
         "qrcode",

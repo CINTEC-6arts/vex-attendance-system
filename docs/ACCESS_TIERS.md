@@ -1,0 +1,18 @@
+# Event access tiers
+
+Each event in `vex-attendance-system-data/dataList.json` has a
+`confidentialPassword` for full attendance access and a `permissivePassword`
+for inspection-only access. Set both to distinct, non-empty passwords to
+enable both tiers. A permissive password cannot be configured without a
+confidential password.
+
+The build produces separate encrypted archives for the two tiers. The
+confidential archive contains the full event data and images. The permissive
+archive contains only `inspection.csv`, with each team's
+code, division, and organisation; it contains no student names, attendance
+details, dates of birth, schools, or images. If `permissivePassword` is `null`,
+no inspection-only archive is generated for that event.
+
+Keep event passwords in the private event-data configuration and use different
+passwords for each access tier. Rebuild the site with `bun run build` after
+changing the event data or either password.

@@ -39,6 +39,12 @@ export type RecordEntry = {
     school: string;
     image: string;
 };
+export type InspectionTeam = {
+    teamCode: string;
+    division: Division;
+    organisation: string;
+};
+export type AccessLevel = "confidential" | "permissive";
 export type EventDefinition = {
     id: string;
     label: string;
@@ -95,6 +101,8 @@ export const child = <T extends Element>(parent: Element, selector: string): T =
 
 export const state = {
     records: [] as RecordEntry[],
+    teams: [] as InspectionTeam[],
+    accessLevel: null as AccessLevel | null,
     eventId: "",
     query: "",
     teamCode: "",
@@ -104,6 +112,10 @@ export const state = {
     inspectionFilters: [] as InspectionStatus[],
     attendance: JSON.parse(localStorage.getItem("attendance-status") || "{}") as Record<string, AttendanceStatus>,
     inspection: JSON.parse(localStorage.getItem("inspection-status") || "{}") as Record<string, InspectionStatus>,
+};
+export let closeAttendanceSyncCallback: () => void = () => { };
+export const setCloseAttendanceSyncCallback = (callback: () => void): void => {
+    closeAttendanceSyncCallback = callback;
 };
 export const searchInput = query<HTMLInputElement>("#search");
 export const clearButton = query<HTMLButtonElement>("#clear");
@@ -117,6 +129,9 @@ export const statusFilterLabel = query<HTMLElement>("#status-filter-label");
 export const clearFiltersButton = query<HTMLButtonElement>("#clear-filters");
 export const controlToolbar = query<HTMLElement>(".control-toolbar");
 export const results = query<HTMLElement>("#results");
+export const intro = query<HTMLElement>(".intro");
+export const pageEyebrow = query<HTMLElement>(".eyebrow");
+export const pageTitle = query<HTMLElement>("h1");
 export const resultCount = query<HTMLElement>("#result-count");
 export const statusElement = query<HTMLElement>("#status");
 export const loadingProgress = query<HTMLProgressElement>("#loading-progress");
@@ -312,6 +327,7 @@ export function saveInspection(): void {
     localStorage.setItem("inspection-status", JSON.stringify(state.inspection));
 }
 export function saveAttendance(): void {
+    if (state.accessLevel !== "confidential") return;
     localStorage.setItem("attendance-status", JSON.stringify(state.attendance));
     if (!syncRuntime.liveApplyingSnapshot) void broadcastLiveSnapshotCallback();
 }

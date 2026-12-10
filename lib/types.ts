@@ -1,7 +1,8 @@
 export type UnpackedEventData = {
     eventName: string;
     dirName: string;
-    password: string | null;
+    confidentialPassword: string | null;
+    permissivePassword: string | null;
 };
 export type PasswordVerifier = {
     algorithm: "argon2d";
@@ -12,12 +13,19 @@ export type PasswordVerifier = {
     iv: string;
     ciphertext: string;
 };
-export type PackedEventData = {
-    eventName: string;
-    dirName: string;
+export type AccessTier = "confidential" | "permissive";
+export type PackedEventArchive = {
     artifactPath: string;
     isEncrypted: boolean;
     SHA256: string;
     size: number;
     passwordVerifier?: PasswordVerifier;
+};
+export type PackedEventData = {
+    eventName: string;
+    dirName: string;
+    access: {
+        confidential: PackedEventArchive;
+        permissive: PackedEventArchive | null;
+    };
 };

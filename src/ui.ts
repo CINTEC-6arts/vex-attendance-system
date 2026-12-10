@@ -156,6 +156,7 @@ core.toggleTeamsButton.addEventListener("click", () => {
 core.results.addEventListener("click", (event) => {
     const inspectionButton = (event.target as Element).closest<HTMLButtonElement>("[data-team-inspection]");
     if (inspectionButton) {
+        if (!core.state.accessLevel) return;
         const team = inspectionButton.dataset.team;
         const division = inspectionButton.dataset.division;
         if (!team || (division !== core.Division.ES && division !== core.Division.MS)) return;
@@ -173,6 +174,7 @@ core.results.addEventListener("click", (event) => {
 
     const teamButton = (event.target as Element).closest<HTMLButtonElement>("[data-team-status]");
     if (teamButton) {
+        if (core.state.accessLevel !== "confidential") return;
         core.state.records
             .filter((record) => record.teamCode === teamButton.dataset.team && record.division === teamButton.dataset.division)
             .forEach((record) => {
@@ -186,6 +188,7 @@ core.results.addEventListener("click", (event) => {
 
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-status]");
     if (button) {
+        if (core.state.accessLevel !== "confidential") return;
         const attendance = button.dataset.attendance;
         if (!attendance) return;
         const [team, division, name] = attendance.split(":");
@@ -199,7 +202,7 @@ core.results.addEventListener("click", (event) => {
     }
 
     const person = (event.target as Element).closest<HTMLElement>(".person-row");
-    if (!person) return;
+    if (!person || core.state.accessLevel !== "confidential") return;
     const record = core.state.records.find((item) => item.teamCode === person.dataset.teamCode
         && item.division === person.dataset.division
         && item.name === person.dataset.personName);
@@ -212,6 +215,7 @@ core.results.addEventListener("click", (event) => {
 });
 
 core.resetButton.addEventListener("click", async () => {
+    if (core.state.accessLevel !== "confidential") return;
     const confirmed = await core.confirmPopup(
         "Delete all saved attendance data for today? This cannot be undone.",
         { title: "Reset attendance?", confirmLabel: "Delete", destructive: true },

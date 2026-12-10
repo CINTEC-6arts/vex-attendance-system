@@ -1,5 +1,5 @@
 import fs from "fs";
-import { PackedEventData, UnpackedEventData } from "../lib/types";
+import { PackedEventArchive, PackedEventData, UnpackedEventData } from "../lib/types";
 import path from "path";
 import { fileURLToPath } from "url";
 import { pack } from "../lib/pack";
@@ -12,17 +12,23 @@ const unpackedEventDataList = require(path.join(UNPACKED_DIR, "dataList.json")) 
 
 fs.mkdirSync(PACKED_DIR, { recursive: true });
 
-const packedEventDataList: PackedEventData[] =
-    (await Promise.all(
+const packedEventDataList: PackedEventData[] = await Promise.all(
         unpackedEventDataList
             .map(async (eventData) =>
                 pack(eventData, UNPACKED_DIR, PACKED_DIR)
                     .then((packedData) => {
-                        console.log(`Packed ${packedData.artifactPath} (${packedData.size} bytes)`);
+                        const archives = [packedData.access.confidential, packedData.access.permissive]
+                            .filter((archive): archive is PackedEventArchive => archive !== null);
+                        console.log(`Packed ${eventData.eventName}: ${archives.map((archive) =>
+                            `${archive.artifactPath} (${archive.size} bytes)`
+                        ).join(", ")}`);
                         return packedData;
                     })
-                    .catch(error => { console.error(`Error packing event ${eventData.eventName}:`, error); })
+                    .catch(error => {
+                        console.error(`Error packing event ${eventData.eventName}:`, error);
+                        throw error;
+                    })
             )
-    )).filter((packedData): packedData is PackedEventData => packedData !== null);
+    );
 
 fs.writeFileSync(path.join(PACKED_DIR, "dataList.json"), JSON.stringify(packedEventDataList, null, 4));

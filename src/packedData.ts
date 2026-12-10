@@ -5,7 +5,7 @@ import {
     ARGON2_MEMORY_KIB,
     ARGON2_PARALLELISM,
 } from "../lib/argon";
-import type { PackedEventData } from "../lib/types";
+import type { AccessTier, PackedEventArchive, PackedEventData } from "../lib/types";
 
 export type PackedEventFiles = Map<string, Blob>;
 
@@ -76,18 +76,20 @@ async function deriveKeyInWorker(
 }
 
 async function verifyPassword(
-    event: PackedEventData,
+    eventName: string,
+    dirName: string,
+    archive: PackedEventArchive,
     password: string,
 ): Promise<Uint8Array<ArrayBuffer>> {
-    const verifier = event.passwordVerifier;
-    if (!verifier) throw new Error(`Password verifier is missing for ${event.eventName}.`);
+    const verifier = archive.passwordVerifier;
+    if (!verifier) throw new Error(`Password verifier is missing for ${eventName}.`);
     if (
         verifier.algorithm !== ARGON2_ALGORITHM
         || verifier.memoryKiB !== ARGON2_MEMORY_KIB
         || verifier.iterations !== ARGON2_ITERATIONS
         || verifier.parallelism !== ARGON2_PARALLELISM
     ) {
-        throw new Error(`Unsupported Argon2d parameters for ${event.eventName}.`);
+        throw new Error(`Unsupported Argon2d parameters for ${eventName}.`);
     }
     const salt = fromHex(verifier.salt, 16);
     const iv = fromHex(verifier.iv, 12);
@@ -97,22 +99,22 @@ async function verifyPassword(
     const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["decrypt"]);
     try {
         const plaintext = await crypto.subtle.decrypt(
-            { name: "AES-GCM", iv, additionalData: new TextEncoder().encode(event.dirName) },
+            { name: "AES-GCM", iv, additionalData: new TextEncoder().encode(dirName) },
             key,
             encryptedPhrase,
         );
-        if (new TextDecoder().decode(plaintext) !== `VEX-PASSWORD-CHECK:${event.dirName}`) {
-            throw new WrongPasswordError(event.eventName);
+        if (new TextDecoder().decode(plaintext) !== `VEX-PASSWORD-CHECK:${dirName}`) {
+            throw new WrongPasswordError(eventName);
         }
     } catch {
-        throw new WrongPasswordError(event.eventName);
+        throw new WrongPasswordError(eventName);
     }
     return keyBytes;
 }
 
 async function readArchive(
     response: Response,
-    event: PackedEventData,
+    archive: PackedEventArchive,
     onProgress?: (progress: number) => void,
 ): Promise<Uint8Array<ArrayBuffer>> {
     if (!response.body) {
@@ -130,7 +132,7 @@ async function readArchive(
         if (!value) continue;
         received += value.byteLength;
         chunks.push(value);
-        onProgress?.(Math.min(received / event.size, 1));
+        onProgress?.(Math.min(received / archive.size, 1));
     }
     const bytes = new Uint8Array(received);
     let offset = 0;
@@ -143,14 +145,14 @@ async function readArchive(
 
 async function decryptPackedFile(
     bytes: Uint8Array,
-    event: PackedEventData,
+    archive: PackedEventArchive,
     keyBytes: Uint8Array<ArrayBuffer>,
 ): Promise<Uint8Array<ArrayBuffer>> {
     if (bytes.length < 52) throw new Error("Invalid encrypted archive.");
     if (new TextDecoder().decode(bytes.slice(0, 8)) !== "VEXARG1\u0000") {
         throw new Error("Invalid encrypted archive format.");
     }
-    if (!event.passwordVerifier || hex(bytes.slice(8, 24)) !== event.passwordVerifier.salt) {
+    if (!archive.passwordVerifier || hex(bytes.slice(8, 24)) !== archive.passwordVerifier.salt) {
         throw new Error("Archive encryption salt does not match its password verifier.");
     }
 
@@ -195,63 +197,64 @@ export async function loadPackedEvent(
     fetchArchive: (url: string, signal?: AbortSignal) => Promise<Response>,
     getPassword?: (event: PackedEventData) => string | null | Promise<string | null>,
     onArchiveDownloadProgress?: (progress: number) => void,
-): Promise<PackedEventFiles> {
-    let archiveBytes: Uint8Array<ArrayBuffer>;
-    let keyBytes: Uint8Array<ArrayBuffer> | undefined;
-    if (event.isEncrypted) {
-        const password = await getPassword?.(event);
-        if (password === null) throw new PasswordCancelledError();
-        if (!password) throw new WrongPasswordError(event.eventName);
+): Promise<{ tier: AccessTier; files: PackedEventFiles }> {
+    const candidates: Array<[AccessTier, PackedEventArchive]> = [
+        ["confidential", event.access.confidential],
+        ...(event.access.permissive ? [["permissive", event.access.permissive] as [AccessTier, PackedEventArchive]] : []),
+    ];
+    const requiresPassword = candidates.some(([, archive]) => archive.isEncrypted);
+    const password = requiresPassword ? await getPassword?.(event) : "";
+    if (password === null) throw new PasswordCancelledError();
+    if (requiresPassword && !password) throw new WrongPasswordError(event.eventName);
 
-        const controller = new AbortController();
-        const archivePromise = fetchArchive(
-            `data/${encodeURIComponent(event.artifactPath)}`,
-            controller.signal,
-        ).then((response) => readArchive(response, event, onArchiveDownloadProgress));
-        const archiveOutcome = archivePromise.then(
-            (bytes) => ({ bytes }),
-            (error: unknown) => ({ error }),
-        );
-        try {
-            keyBytes = await verifyPassword(event, password);
-        } catch (error) {
-            controller.abort();
-            await archiveOutcome;
-            throw error;
+    let selected: { tier: AccessTier; archive: PackedEventArchive; keyBytes?: Uint8Array<ArrayBuffer> } | undefined;
+    for (const [tier, archive] of candidates) {
+        if (!archive.isEncrypted) {
+            selected = { tier, archive };
+            break;
         }
-        const outcome = await archiveOutcome;
-        if ("error" in outcome) throw outcome.error;
-        archiveBytes = outcome.bytes;
-    } else {
-        const response = await fetchArchive(`data/${encodeURIComponent(event.artifactPath)}`);
-        archiveBytes = await readArchive(response, event, onArchiveDownloadProgress);
+        try {
+            selected = {
+                tier,
+                archive,
+                keyBytes: await verifyPassword(event.eventName, event.dirName, archive, password || ""),
+            };
+            break;
+        } catch (error) {
+            if (!(error instanceof WrongPasswordError)) throw error;
+        }
     }
+    if (!selected) throw new WrongPasswordError(event.eventName);
 
-    if (archiveBytes.byteLength !== event.size) {
+    const archive = selected.archive;
+    const response = await fetchArchive(`data/${encodeURIComponent(archive.artifactPath)}`);
+    const archiveBytes = await readArchive(response, archive, onArchiveDownloadProgress);
+    if (archiveBytes.byteLength !== archive.size) {
         throw new Error(`Archive size mismatch for ${event.eventName}.`);
     }
-    if (await sha256(archiveBytes) !== event.SHA256) {
+    if (await sha256(archiveBytes) !== archive.SHA256) {
         throw new Error(`Archive SHA-256 mismatch for ${event.eventName}.`);
     }
-
-    let tarBytes: Uint8Array<ArrayBuffer>;
-    if (event.isEncrypted) {
-        if (!keyBytes) throw new Error(`Encryption key was not derived for ${event.eventName}.`);
-        tarBytes = await decryptPackedFile(archiveBytes, event, keyBytes);
-    } else {
-        tarBytes = archiveBytes;
-    }
-
+    const tarBytes = archive.isEncrypted
+        ? await decryptPackedFile(
+            archiveBytes,
+            archive,
+            selected.keyBytes!,
+        )
+        : archiveBytes;
     const tar = gunzipSync(tarBytes);
     const files = parseTar(tar);
-    return new Map([...files].map(([fileName, bytes]) => {
-        const mimeType = fileName.endsWith(".csv")
-            ? "text/csv"
-            : fileName.match(/\.(png|jpe?g|gif|webp)$/i)
-                ? "image/*"
-                : "application/octet-stream";
-        const owned: Uint8Array<ArrayBuffer> = new Uint8Array(bytes.byteLength);
-        owned.set(bytes);
-        return [fileName, new Blob([owned.buffer], { type: mimeType })];
-    }));
+    return {
+        tier: selected.tier,
+        files: new Map([...files].map(([fileName, bytes]) => {
+            const mimeType = fileName.endsWith(".csv")
+                ? "text/csv"
+                : fileName.match(/\.(png|jpe?g|gif|webp)$/i)
+                    ? "image/*"
+                    : "application/octet-stream";
+            const owned: Uint8Array<ArrayBuffer> = new Uint8Array(bytes.byteLength);
+            owned.set(bytes);
+            return [fileName, new Blob([owned.buffer], { type: mimeType })];
+        })),
+    };
 }

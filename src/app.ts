@@ -3,12 +3,11 @@ import {
     loadPackedEvent,
     PasswordCancelledError,
     WrongPasswordError,
-    type PackedEventFiles,
 } from "./packedData";
+import { parseCSVRows } from "../lib/csv";
 import type { PackedEventData } from "../lib/types";
 
 const packedEvents = new Map<string, PackedEventData>();
-const packedEventFiles = new Map<string, PackedEventFiles>();
 let isCheckingPassword = false;
 
 core.passwordDialog.addEventListener("cancel", (cancelEvent) => {
@@ -57,7 +56,9 @@ function requestEventPassword(event: PackedEventData): Promise<string | null> {
             onCancel();
         };
 
-        core.passwordDialogMessage.textContent = `Enter the password to open ${event.eventName}.`;
+        core.passwordDialogMessage.textContent = event.access.permissive
+            ? `Enter an access password for ${event.eventName}. The confidential password opens full attendance records; the permissive password opens inspection-only information.`
+            : `Enter the confidential password to open full attendance records for ${event.eventName}.`;
         core.passwordInput.value = "";
         core.passwordProgress.hidden = true;
         core.passwordInput.disabled = false;
@@ -186,36 +187,7 @@ function highlightText(element: HTMLElement, value: string, query: string) {
 }
 
 function parseCSV(text: string): core.RecordEntry[] {
-    const rows: string[][] = [];
-    let row: string[] = [];
-    let value = "";
-    let quoted = false;
-
-    for (let index = 0; index < text.length; index += 1) {
-        const character = text[index];
-        const nextCharacter = text[index + 1];
-        if (character === '"' && quoted && nextCharacter === '"') {
-            value += '"';
-            index += 1;
-        } else if (character === '"') {
-            quoted = !quoted;
-        } else if (character === "," && !quoted) {
-            row.push(value.trim());
-            value = "";
-        } else if ((character === "\n" || character === "\r") && !quoted) {
-            if (character === "\r" && nextCharacter === "\n") index += 1;
-            row.push(value.trim());
-            if (row.some(Boolean)) rows.push(row);
-            row = [];
-            value = "";
-        } else {
-            value += character;
-        }
-    }
-
-    row.push(value.trim());
-    if (row.some(Boolean)) rows.push(row);
-    if (quoted) throw new Error("CSV contains an unclosed quoted field.");
+    const rows = parseCSVRows(text);
     if (rows.length < 2) throw new Error("CSV does not contain any records.");
 
     const headers = rows[0].map((header) => header.replace(/^\uFEFF/, "").toLowerCase());
@@ -242,36 +214,93 @@ function parseCSV(text: string): core.RecordEntry[] {
     });
 }
 
-async function loadRecords() {
+function parseInspectionCSV(text: string): core.InspectionTeam[] {
+    const rows = parseCSVRows(text);
+    if (rows.length < 2) throw new Error("Inspection archive does not contain any teams.");
+    const headers = rows[0].map((header) => header.replace(/^\uFEFF/, "").toLowerCase());
+    const requiredHeaders = ["team_code", "division", "organisation"];
+    const missingHeaders = requiredHeaders.filter((header) => !headers.includes(header));
+    if (missingHeaders.length) throw new Error(`Inspection archive is missing columns: ${missingHeaders.join(", ")}.`);
+    const teams = new Map<string, core.InspectionTeam>();
+    rows.slice(1).forEach((cells, rowIndex) => {
+        const record = Object.fromEntries(headers.map((header, index) => [header, cells[index] || ""])) as Record<string, string>;
+        if (!record.team_code || !record.organisation) {
+            throw new Error(`Inspection CSV row ${rowIndex + 2} is missing team or organisation information.`);
+        }
+        const division = record.division.toUpperCase();
+        if (!(Object.values(core.Division) as string[]).includes(division)) {
+            throw new Error(`Inspection CSV row ${rowIndex + 2} has an invalid division. Expected ES or MS.`);
+        }
+        const team = {
+            teamCode: record.team_code,
+            division: division as core.Division,
+            organisation: record.organisation,
+        };
+        teams.set(`${team.teamCode}|${team.division}|${team.organisation}`, team);
+    });
+    return [...teams.values()];
+}
+
+function updateAccessControls(): void {
+    const confidential = core.state.accessLevel === "confidential";
+    if (!confidential) core.closeAttendanceSyncCallback();
+    document.querySelectorAll<HTMLElement>("[data-confidential-only]").forEach((element) => {
+        element.hidden = !confidential;
+    });
+    core.pageEyebrow.textContent = core.state.accessLevel === "permissive" ? "Inspection" : "Attendance";
+    core.pageTitle.textContent = core.state.accessLevel === "permissive" ? "Inspect teams" : "Take attendance";
+    core.intro.textContent = confidential
+        ? "Find a person by team, division, or name, then mark them present or absent."
+        : core.state.accessLevel === "permissive"
+            ? "View organisation and team information, then update inspection status. Student information and attendance are restricted."
+            : "Select an event and enter its access password.";
+    core.searchInput.placeholder = core.state.accessLevel === "permissive"
+        ? "Search organisations or teams..."
+        : "Search...";
+}
+
+async function loadEventData() {
     const assetPaths = getAssetPaths(core.state.eventId);
     core.loadingProgress.hidden = false;
     core.loadingProgress.value = 0;
     core.loadingProgress.max = 2;
     const event = packedEvents.get(core.state.eventId);
     if (!event) throw new Error(`Packed event ${core.state.eventId} was not found.`);
-    let files = packedEventFiles.get(core.state.eventId);
-    if (!files) {
-        try {
-            files = await loadPackedEvent(
-                event,
-                fetchWithRetry,
-                (packedEvent) => packedEvent.isEncrypted ? requestEventPassword(packedEvent) : "",
-                (progress) => {
-                    core.loadingProgress.value = progress;
-                },
-            );
-        } finally {
-            isCheckingPassword = false;
-            if (core.passwordDialog.open) core.passwordDialog.close();
-            core.passwordInput.disabled = false;
-            core.cancelPasswordButton.disabled = false;
-            core.cancelPasswordCloseButton.disabled = false;
-            core.submitPasswordButton.disabled = false;
-            core.passwordProgress.hidden = true;
-        }
-        packedEventFiles.set(core.state.eventId, files);
+    let loaded: Awaited<ReturnType<typeof loadPackedEvent>>;
+    try {
+        loaded = await loadPackedEvent(
+            event,
+            fetchWithRetry,
+            (packedEvent) => packedEvent.access.confidential.isEncrypted
+                || packedEvent.access.permissive?.isEncrypted
+                ? requestEventPassword(packedEvent)
+                : "",
+            (progress) => {
+                core.loadingProgress.value = progress;
+            },
+        );
+    } finally {
+        isCheckingPassword = false;
+        if (core.passwordDialog.open) core.passwordDialog.close();
+        core.passwordInput.disabled = false;
+        core.cancelPasswordButton.disabled = false;
+        core.cancelPasswordCloseButton.disabled = false;
+        core.submitPasswordButton.disabled = false;
+        core.passwordProgress.hidden = true;
     }
+    const { files, tier } = loaded;
+    core.state.accessLevel = tier;
+    updateAccessControls();
     core.loadingProgress.value = 1;
+    if (tier === "permissive") {
+        const inspectionCsv = files.get("inspection.csv");
+        if (!inspectionCsv) throw new Error(`Inspection archive for ${event.eventName} does not contain inspection.csv.`);
+        core.state.teams = parseInspectionCSV(await inspectionCsv.text());
+        core.state.records = [];
+        core.loadingProgress.hidden = true;
+        return;
+    }
+
     const csv = files.get("data.csv");
     if (!csv) throw new Error(`Archive for ${event.eventName} does not contain data.csv.`);
     const records = parseCSV(await csv.text());
@@ -297,6 +326,7 @@ async function loadRecords() {
         core.error.hidden = false;
     }
     core.state.records = records;
+    core.state.teams = [];
 }
 
 function getTeamGradient(records: core.RecordEntry[], width: number | null = null): string {
@@ -437,7 +467,110 @@ function appendHeadingTally(container: HTMLElement, status: string, count: numbe
     container.append(tally);
 }
 
+function renderInspectionOnly(): void {
+    const query = core.state.query.toLowerCase();
+    const selectedDivisions = [...core.divisionFilter.querySelectorAll<HTMLInputElement>("input:checked")]
+        .map((input) => input.value);
+    const selectedInspectionFilters = core.state.inspectionFilters;
+    const filteredTeams = core.state.teams.filter((team) =>
+        (!query || [team.teamCode, team.division, team.organisation].some((value) => value.toLowerCase().includes(query)))
+        && (!core.state.teamCode || team.teamCode === core.state.teamCode)
+        && (!selectedDivisions.length || selectedDivisions.includes(team.division))
+        && (!selectedInspectionFilters.length || selectedInspectionFilters.includes(core.getTeamInspectionStatus(team.teamCode, team.division)))
+    );
+    const inspectedCount = core.state.teams.filter((team) =>
+        core.getTeamInspectionStatus(team.teamCode, team.division) === core.InspectionStatus.INSPECTED
+    ).length;
+    const partiallyInspectedCount = core.state.teams.filter((team) =>
+        core.getTeamInspectionStatus(team.teamCode, team.division) === core.InspectionStatus.PARTIALLY_INSPECTED
+    ).length;
+    core.resultCount.textContent = `${core.state.teams.length} teams · ${inspectedCount} inspected · ${partiallyInspectedCount} partially inspected`;
+    core.clearButton.classList.toggle("visible", Boolean(core.state.query));
+    updateClearFiltersButton();
+    const isFiltered = Boolean(query)
+        || Boolean(core.state.teamCode)
+        || (selectedDivisions.length !== 0 && selectedDivisions.length !== Object.values(core.Division).length)
+        || (selectedInspectionFilters.length !== 0 && selectedInspectionFilters.length !== Object.values(core.InspectionStatus).length);
+    core.statusElement.textContent = `${filteredTeams.length} / ${core.state.teams.length} teams shown${isFiltered ? " · filtered" : ""}`;
+    core.results.replaceChildren();
+    if (!filteredTeams.length) {
+        core.results.append(core.emptyTemplate.content.cloneNode(true));
+        updateStickyOffsets();
+        return;
+    }
+
+    const organisationGroups = new Map<string, core.InspectionTeam[]>();
+    filteredTeams.forEach((team) => {
+        const teams = organisationGroups.get(team.organisation) || [];
+        teams.push(team);
+        organisationGroups.set(team.organisation, teams);
+    });
+    [...organisationGroups.entries()]
+        .sort(([, teamsA], [, teamsB]) => teamsA[0].teamCode.localeCompare(teamsB[0].teamCode))
+        .forEach(([organisation, teams]) => {
+            const organisationGroup = core.organisationTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
+            highlightText(core.child<HTMLElement>(organisationGroup, ".organisation-name"), organisation, query);
+            core.child<HTMLElement>(organisationGroup, ".organisation-total").textContent =
+                `${teams.length} ${teams.length === 1 ? "team" : "teams"}`;
+            const tallies = core.child<HTMLElement>(organisationGroup, ".organisation-tallies");
+            tallies.replaceChildren();
+            const inspected = teams.filter((team) =>
+                core.getTeamInspectionStatus(team.teamCode, team.division) === core.InspectionStatus.INSPECTED
+            ).length;
+            const partiallyInspected = teams.filter((team) =>
+                core.getTeamInspectionStatus(team.teamCode, team.division) === core.InspectionStatus.PARTIALLY_INSPECTED
+            ).length;
+            appendHeadingTally(tallies, core.InspectionStatus.INSPECTED, inspected, "inspected teams", "fact_check");
+            appendHeadingTally(tallies, core.InspectionStatus.PARTIALLY_INSPECTED, partiallyInspected, "partially inspected teams", "stroke_partial");
+            organisationGroup.style.setProperty("--inspection-percentage", `${teams.length ? inspected / teams.length * 100 : 0}%`);
+            const organisationTeams = core.child<HTMLElement>(organisationGroup, ".organisation-teams");
+
+            teams.sort((a, b) => a.teamCode.localeCompare(b.teamCode)).forEach((team) => {
+                const group = core.teamTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
+                const inspectionStatus = core.getTeamInspectionStatus(team.teamCode, team.division);
+                group.classList.toggle("inspected", inspectionStatus === core.InspectionStatus.INSPECTED);
+                group.classList.toggle("partially-inspected", inspectionStatus === core.InspectionStatus.PARTIALLY_INSPECTED);
+                group.dataset.teamKey = `${team.teamCode}|${team.division}`;
+                core.child<HTMLElement>(group, ".team-code").textContent = `${team.teamCode} · ${team.division}`;
+                core.child<HTMLElement>(group, ".team-total").remove();
+                const teamHeading = core.child<HTMLElement>(group, ".team-heading");
+                teamHeading.removeAttribute("role");
+                teamHeading.removeAttribute("tabindex");
+                teamHeading.removeAttribute("aria-expanded");
+                const teamActions = core.child<HTMLElement>(group, ".team-actions");
+                teamActions.setAttribute("aria-label", "Update team inspection status");
+                teamActions.querySelectorAll("[data-team-status], .divider")
+                    .forEach((element) => element.remove());
+                core.child<HTMLElement>(group, ".team-members-wrapper").remove();
+                const inspectionButton = core.child<HTMLButtonElement>(group, "[data-team-inspection]");
+                inspectionButton.dataset.team = team.teamCode;
+                inspectionButton.dataset.division = team.division;
+                inspectionButton.dataset.inspectionStatus = inspectionStatus;
+                inspectionButton.setAttribute("aria-pressed", String(inspectionStatus !== core.InspectionStatus.NOT_INSPECTED));
+                inspectionButton.title = inspectionStatus === core.InspectionStatus.INSPECTED
+                    ? "Mark team as partially inspected"
+                    : inspectionStatus === core.InspectionStatus.PARTIALLY_INSPECTED
+                        ? "Mark team as not inspected"
+                        : "Mark team as passed inspection";
+                inspectionButton.setAttribute("aria-label", inspectionButton.title);
+                core.child<HTMLElement>(inspectionButton, ".material-symbols-outlined").textContent =
+                    inspectionStatus === core.InspectionStatus.INSPECTED
+                        ? "fact_check"
+                        : inspectionStatus === core.InspectionStatus.PARTIALLY_INSPECTED
+                            ? "stroke_partial"
+                            : "cancel_presentation";
+                organisationTeams.append(group);
+            });
+            core.results.append(organisationGroup);
+        });
+    updateStickyOffsets();
+}
+
 export function render(): void {
+    if (core.state.accessLevel === "permissive") {
+        renderInspectionOnly();
+        return;
+    }
     const query = core.state.query.toLowerCase();
     const selectedDivisions = [...core.divisionFilter.querySelectorAll<HTMLInputElement>("input:checked")]
         .map((input) => input.value);
@@ -718,7 +851,9 @@ function renderPreservingScroll() {
 
 function populateTeams() {
     core.teamFilter.replaceChildren(new Option("All teams", ""));
-    [...new Set(core.state.records.map((record) => record.teamCode).filter(Boolean))]
+    [...new Set((core.state.accessLevel === "permissive"
+        ? core.state.teams.map((team) => team.teamCode)
+        : core.state.records.map((record) => record.teamCode)).filter(Boolean))]
         .sort()
         .forEach((team) => {
             const option = core.teamOptionTemplate.content.firstElementChild!.cloneNode(true) as HTMLOptionElement;
@@ -743,7 +878,6 @@ async function loadEvents() {
         throw new Error("No packed events were found.");
     }
     packedEvents.clear();
-    packedEventFiles.clear();
     packedEventData.forEach((event) => packedEvents.set(event.dirName, event));
     core.setEvents(packedEventData.map((event) => ({
         id: event.dirName,
@@ -769,6 +903,10 @@ function clearEventFilters() {
 export async function switchEvent(eventId: string) {
     if (eventId && !core.events.some((event) => event.id === eventId)) return;
     core.state.eventId = eventId;
+    core.state.accessLevel = null;
+    core.state.records = [];
+    core.state.teams = [];
+    updateAccessControls();
     if (eventId) {
         core.eventFilter.querySelector('option[value=""]')?.remove();
     }
@@ -776,7 +914,6 @@ export async function switchEvent(eventId: string) {
     core.results.replaceChildren();
     core.error.hidden = true;
     if (!eventId) {
-        core.state.records = [];
         populateTeams();
         populateEvents();
         core.eventFilter.value = "";
@@ -786,11 +923,19 @@ export async function switchEvent(eventId: string) {
     }
     core.statusElement.textContent = "Loading event records...";
     try {
-        await loadRecords();
+        await loadEventData();
         populateTeams();
-        core.statusElement.textContent = `${core.state.records.length} total entries`;
+        core.statusElement.textContent = core.state.accessLevel === "permissive"
+            ? `${core.state.teams.length} teams available for inspection`
+            : `${core.state.records.length} total entries`;
         render();
     } catch (loadError) {
+        core.state.accessLevel = null;
+        core.state.records = [];
+        core.state.teams = [];
+        updateAccessControls();
+        populateTeams();
+        render();
         core.loadingProgress.hidden = true;
         if (loadError instanceof PasswordCancelledError) {
             await switchEvent("");
@@ -806,7 +951,6 @@ export async function switchEvent(eventId: string) {
 export async function retryCurrentEventPassword(): Promise<void> {
     const eventId = core.state.eventId;
     if (!eventId) return;
-    packedEventFiles.delete(eventId);
     await switchEvent(eventId);
 }
 

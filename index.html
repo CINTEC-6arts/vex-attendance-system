@@ -29,10 +29,10 @@
                             <span class="material-symbols-outlined select-arrow" aria-hidden="true">expand_more</span>
                         </label>
                         <div class="actions">
-                            <button id="reset-attendance" class="action-button secondary danger icon-action" type="button" aria-label="Reset event attendance" title="Reset event attendance">
+                            <button id="reset-attendance" class="action-button secondary danger icon-action" type="button" aria-label="Reset event attendance" title="Reset event attendance" data-confidential-only hidden>
                                 <span class="material-symbols-outlined" aria-hidden="true">delete</span>
                             </button>
-                            <button id="sync-attendance" class="clear-filters icon-action" type="button" aria-label="Sync attendance" title="Sync attendance">
+                            <button id="sync-attendance" class="clear-filters icon-action" type="button" aria-label="Sync attendance" title="Sync attendance" data-confidential-only hidden>
                                 <span class="material-symbols-outlined" aria-hidden="true">sync</span>
                             </button>
                             <span id="live-sync-indicator" class="live-sync-indicator" hidden aria-label="Live sync inactive" title="Live sync inactive">
@@ -40,7 +40,7 @@
                                 <span class="live-sync-indicator-label">Live</span>
                             </span>
                         </div>
-                        <button id="toggle-teams" class="clear-filters icon-action" type="button" aria-label="Expand all teams" title="Expand all teams">
+                        <button id="toggle-teams" class="clear-filters icon-action" type="button" aria-label="Expand all teams" title="Expand all teams" data-confidential-only hidden>
                             <span id="toggle-teams-icon" class="material-symbols-outlined" aria-hidden="true">expand_content</span>
                         </button>
                     </div>
@@ -80,7 +80,7 @@
                                 MS
                             </label>
                         </fieldset>
-                        <fieldset id="status-filter" class="checkbox-filter">
+                        <fieldset id="status-filter" class="checkbox-filter" data-confidential-only hidden>
                             <legend>
                                 <button id="status-mode-toggle" class="status-mode-toggle" type="button" aria-label="Switch to student status filter" title="Switch to student status filter" aria-pressed="true">
                                     <span class="material-symbols-outlined" aria-hidden="true" title="Team Status">groups</span>

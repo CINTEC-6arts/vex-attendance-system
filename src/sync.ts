@@ -26,6 +26,12 @@ const acceptedHostAnswers = new Set<string>();
 const discrepancies = new Map<string, { name: string; local: core.AttendanceStatus; incoming: core.AttendanceStatus }>();
 const pendingSyncChoices = new Map<string, { record: core.RecordEntry; incoming: core.AttendanceStatus }>();
 
+function requireConfidentialAccess(): void {
+    if (core.state.accessLevel !== "confidential") {
+        throw new Error("Attendance sync is only available with confidential access.");
+    }
+}
+
 function stopSyncCamera(): void {
     scanLoopActive = false;
     liveScanLoopActive = false;
@@ -90,6 +96,12 @@ function closeLiveSyncDialog(): void {
     core.liveSyncDialog.close();
 }
 
+function closeAttendanceSync(): void {
+    closeSyncDialog();
+    closeLiveSyncDialog();
+    if (core.syncMethodDialog.open) core.syncMethodDialog.close();
+}
+
 function disconnectLiveSync(): void {
     clientPeer?.close();
     clientPeer = null;
@@ -124,6 +136,7 @@ function backToSyncMethods(fromQr: boolean): void {
 }
 
 async function createSyncPayload(): Promise<string> {
+    requireConfidentialAccess();
     if (!core.state.eventId || !core.state.records.length) throw new Error("Select an event before syncing.");
     const bytes = new Uint8Array(Math.ceil(core.state.records.length / 4));
     core.state.records.forEach((record, index) => {
@@ -386,6 +399,7 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
 }
 
 async function createLiveHostOffer(): Promise<void> {
+    requireConfidentialAccess();
     if (!core.state.eventId || !core.state.records.length) throw new Error("Select an event before hosting live sync.");
     liveRole = LiveSyncRole.HOST;
     core.hostWebRTCButton.disabled = true;
@@ -558,6 +572,7 @@ async function handleLiveQr(raw: string): Promise<boolean> {
 }
 
 async function applyLiveSnapshot(raw: string, showChanges: boolean = true, initialGuest: boolean = false): Promise<void> {
+    requireConfidentialAccess();
     const payload = JSON.parse(raw) as core.ParsedSyncPayload;
     const validPayload = payload.e === core.state.eventId
         && typeof payload.h === "string"
@@ -621,6 +636,7 @@ async function applyLiveSnapshot(raw: string, showChanges: boolean = true, initi
 }
 
 async function applySyncPayload(raw: string, liveInitial: boolean = false): Promise<void> {
+    requireConfidentialAccess();
     if (await handleLiveQr(raw)) return;
     if (raw.startsWith(liveSnapshotPrefix)) {
         await receiveLiveSnapshot(raw.slice(liveSnapshotPrefix.length));
@@ -766,6 +782,7 @@ core.regenerateLiveQrButton.addEventListener("click", () => {
     });
 });
 core.syncAttendanceButton.addEventListener("click", () => {
+    if (core.state.accessLevel !== "confidential") return;
     core.syncMethodDialog.showModal();
 });
 
@@ -953,3 +970,4 @@ core.syncReviewList.addEventListener("click", (event) => {
 
 
 core.setBroadcastLiveSnapshotCallback(broadcastLiveSnapshot);
+core.setCloseAttendanceSyncCallback(closeAttendanceSync);
