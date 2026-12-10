@@ -857,20 +857,19 @@ export function render(): void {
                     highlightText(person.querySelector(".person-name")!, record.name, query);
                     core.child<HTMLElement>(person, ".person-meta").textContent = `${display(record.school)} · ${display(record.dob)}`;
                     const studentNote = core.getStudentNote(record);
-                    const noteControl = core.child<HTMLElement>(person, ".person-note-control");
+                    const noteControl = core.child<HTMLButtonElement>(person, "[data-student-note]");
                     noteControl.classList.toggle("has-note", Boolean(studentNote));
                     const studentNoteElement = core.child<HTMLElement>(noteControl, ".person-note");
                     studentNoteElement.textContent = studentNote;
                     studentNoteElement.hidden = !studentNote;
                     studentNoteElement.title = studentNote;
-                    const noteButton = core.child<HTMLButtonElement>(person, "[data-student-note]");
-                    noteButton.dataset.team = record.teamCode;
-                    noteButton.dataset.division = record.division;
-                    noteButton.dataset.studentName = record.name;
-                    noteButton.setAttribute("aria-label", studentNote
+                    noteControl.dataset.team = record.teamCode;
+                    noteControl.dataset.division = record.division;
+                    noteControl.dataset.studentName = record.name;
+                    noteControl.setAttribute("aria-label", studentNote
                         ? `Edit notes for ${record.name}`
                         : `Add notes for ${record.name}`);
-                    noteButton.title = studentNote ? "Edit student notes" : "Add student notes";
+                    noteControl.title = studentNote ? "Edit student notes" : "Add student notes";
                     core.child<HTMLElement>(person, ".status-placeholder").replaceWith(createStatusButtons(record, currentStatus));
                     membersContent.append(person);
                 });
