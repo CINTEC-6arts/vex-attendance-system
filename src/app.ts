@@ -565,6 +565,7 @@ function renderInspectionOnly(): void {
                 group.dataset.teamKey = `${team.teamCode}|${team.division}`;
                 core.child<HTMLElement>(group, ".team-code").textContent = `${team.teamCode} · ${team.division}`;
                 core.child<HTMLElement>(group, ".team-total").remove();
+                core.child<HTMLElement>(group, ".team-notes-divider").remove();
                 configureTeamNotes(group, team.teamCode, team.division);
                 const teamHeading = core.child<HTMLElement>(group, ".team-heading");
                 teamHeading.removeAttribute("role");
