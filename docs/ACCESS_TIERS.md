@@ -15,11 +15,10 @@ code, division, and organisation; it contains no student names, attendance
 details, dates of birth, schools, or images. If `permissivePassword` is `null`,
 no inspection-only archive is generated for that event.
 
-When these fields are present, the confidential interface shows compact
-warnings for students explicitly marked ineligible or missing proof/consent.
-Blank eligibility is treated as unknown, and older event data without the
-submission fields does not produce warnings. Blank school and image values are
-handled without preventing the event from loading.
+The confidential interface shows compact warnings for students marked outside
+their division's age range or missing proof/consent. A blank
+`withinDivisionAgeRange` value is treated as unknown. Blank school and image
+values are handled without preventing the event from loading.
 
 Keep event passwords in the private event-data configuration and use different
 passwords for each access tier. Rebuild the site with `bun run build` after

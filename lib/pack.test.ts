@@ -17,7 +17,7 @@ test("permissive archive contains only distinct team inspection data", async () 
         fs.writeFileSync(
             path.join(eventDir, "data.csv"),
             [
-                "team_code,division,organisation,name,dob,school,image,submittedStudentProof,submittedConsentForm,eligibleForDivision",
+                "team_code,division,organisation,name,dob,school,image,submittedStudentProof,submittedConsentForm,withinDivisionAgeRange",
                 '0001A,ES,"Organisation, One",Private Student,private-dob-1,Private School,photo.png,yes,no,yes',
                 '0001A,ES,"Organisation, One",Another Student,private-dob-2,Private School,photo.png,no,yes,yes',
                 "0002B,MS,Organisation Two,Third Student,private-dob-3,,,yes,yes,",
@@ -70,7 +70,7 @@ test("permissive archive contains only distinct team inspection data", async () 
             "image",
             "submittedStudentProof",
             "submittedConsentForm",
-            "eligibleForDivision",
+            "withinDivisionAgeRange",
         ]);
         expect(confidentialRows[1]).toEqual([
             "0001A",

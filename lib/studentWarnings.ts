@@ -1,11 +1,11 @@
 export type StudentSubmissionFields = {
-    eligibleForDivision?: string;
-    submittedStudentProof?: string;
-    submittedConsentForm?: string;
+    withinDivisionAgeRange: string;
+    submittedStudentProof: string;
+    submittedConsentForm: string;
 };
 
 export type StudentWarnings = {
-    ineligible: boolean;
+    overage: boolean;
     studentProofMissing: boolean;
     consentFormMissing: boolean;
 };
@@ -19,12 +19,10 @@ function parseBooleanFlag(value: string | undefined): boolean | null {
 }
 
 export function getStudentWarnings(fields: StudentSubmissionFields): StudentWarnings {
-    const eligibility = parseBooleanFlag(fields.eligibleForDivision);
+    const withinDivisionAgeRange = parseBooleanFlag(fields.withinDivisionAgeRange);
     return {
-        ineligible: eligibility === false,
-        studentProofMissing: fields.submittedStudentProof !== undefined
-            && parseBooleanFlag(fields.submittedStudentProof) !== true,
-        consentFormMissing: fields.submittedConsentForm !== undefined
-            && parseBooleanFlag(fields.submittedConsentForm) !== true,
+        overage: withinDivisionAgeRange === false,
+        studentProofMissing: parseBooleanFlag(fields.submittedStudentProof) !== true,
+        consentFormMissing: parseBooleanFlag(fields.submittedConsentForm) !== true,
     };
 }

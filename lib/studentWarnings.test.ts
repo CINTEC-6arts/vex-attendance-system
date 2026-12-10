@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import { getStudentWarnings } from "./studentWarnings";
 
-test("false flags warn for ineligibility and missing submissions", () => {
+test("false flags warn for overage and missing submissions", () => {
     expect(getStudentWarnings({
-        eligibleForDivision: "false",
+        withinDivisionAgeRange: "false",
         submittedStudentProof: "false",
         submittedConsentForm: "false",
     })).toEqual({
-        ineligible: true,
+        overage: true,
         studentProofMissing: true,
         consentFormMissing: true,
     });
@@ -15,32 +15,24 @@ test("false flags warn for ineligibility and missing submissions", () => {
 
 test("true flags produce no warnings", () => {
     expect(getStudentWarnings({
-        eligibleForDivision: "true",
+        withinDivisionAgeRange: "true",
         submittedStudentProof: "true",
         submittedConsentForm: "true",
     })).toEqual({
-        ineligible: false,
+        overage: false,
         studentProofMissing: false,
         consentFormMissing: false,
     });
 });
 
-test("empty eligibility is unknown, while empty submission fields are missing", () => {
+test("blank age-range value is unknown, while blank submission fields are missing", () => {
     expect(getStudentWarnings({
-        eligibleForDivision: " ",
+        withinDivisionAgeRange: " ",
         submittedStudentProof: "",
         submittedConsentForm: "",
     })).toEqual({
-        ineligible: false,
+        overage: false,
         studentProofMissing: true,
         consentFormMissing: true,
-    });
-});
-
-test("legacy data without submission fields does not produce warnings", () => {
-    expect(getStudentWarnings({})).toEqual({
-        ineligible: false,
-        studentProofMissing: false,
-        consentFormMissing: false,
     });
 });

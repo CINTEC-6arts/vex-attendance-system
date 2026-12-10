@@ -195,7 +195,17 @@ function parseCSV(text: string): core.RecordEntry[] {
     if (rows.length < 2) throw new Error("CSV does not contain any records.");
 
     const headers = rows[0].map((header) => header.replace(/^\uFEFF/, "").toLowerCase());
-    const requiredHeaders = ["team_code", "division", "organisation", "name", "school", "image"];
+    const requiredHeaders = [
+        "team_code",
+        "division",
+        "organisation",
+        "name",
+        "school",
+        "image",
+        "submittedstudentproof",
+        "submittedconsentform",
+        "withindivisionagerange",
+    ];
     const missingHeaders = requiredHeaders.filter((header) => !headers.includes(header));
     if (missingHeaders.length) throw new Error(`CSV is missing columns: ${missingHeaders.join(", ")}.`);
 
@@ -213,15 +223,9 @@ function parseCSV(text: string): core.RecordEntry[] {
             name: record.name,
             school: record.school,
             image: record.image,
-            submittedStudentProof: headers.includes("submittedstudentproof")
-                ? record.submittedstudentproof
-                : undefined,
-            submittedConsentForm: headers.includes("submittedconsentform")
-                ? record.submittedconsentform
-                : undefined,
-            eligibleForDivision: headers.includes("eligiblefordivision")
-                ? record.eligiblefordivision
-                : undefined,
+            submittedStudentProof: record.submittedstudentproof,
+            submittedConsentForm: record.submittedconsentform,
+            withinDivisionAgeRange: record.withindivisionagerange,
         };
     });
 }
@@ -883,7 +887,7 @@ export function render(): void {
                     const studentWarnings = getStudentWarnings(record);
                     const warningContainer = core.child<HTMLElement>(person, ".person-warnings");
                     const warnings: Array<{ key: keyof typeof studentWarnings; label: string; description: string }> = [
-                        { key: "ineligible", label: "Ineligible", description: `Not eligible for the ${record.division} division` },
+                        { key: "overage", label: "Overage", description: "Outside the division age range" },
                         { key: "studentProofMissing", label: "Proof missing", description: "Student proof has not been submitted" },
                         { key: "consentFormMissing", label: "Consent missing", description: "Consent form has not been submitted" },
                     ];
