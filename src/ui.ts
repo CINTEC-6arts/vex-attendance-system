@@ -19,6 +19,7 @@ function requestNoteText(title: string, initialValue: string): Promise<string | 
             core.cancelNoteButton.removeEventListener("click", onCancel);
             core.closeNoteButton.removeEventListener("click", onCancel);
             core.noteDialog.removeEventListener("cancel", onDialogCancel);
+            core.noteInput.removeEventListener("keydown", onNoteKeyDown);
             resolve(note);
         };
         const onSubmit = (event: SubmitEvent): void => {
@@ -30,11 +31,17 @@ function requestNoteText(title: string, initialValue: string): Promise<string | 
             event.preventDefault();
             onCancel();
         };
+        const onNoteKeyDown = (event: KeyboardEvent): void => {
+            if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+            event.preventDefault();
+            core.noteForm.requestSubmit();
+        };
 
         core.noteForm.addEventListener("submit", onSubmit);
         core.cancelNoteButton.addEventListener("click", onCancel);
         core.closeNoteButton.addEventListener("click", onCancel);
         core.noteDialog.addEventListener("cancel", onDialogCancel);
+        core.noteInput.addEventListener("keydown", onNoteKeyDown);
     });
 }
 
