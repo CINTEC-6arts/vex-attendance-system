@@ -2004,14 +2004,23 @@ mark {
 
 .team-heading-content {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 92px 2px 40px minmax(0, 1fr);
-    flex: 1 1 0;
+    grid-template-columns: minmax(0, min(260px, 42vw)) 2px 40px minmax(0, 1fr);
     align-items: center;
     gap: 10px;
     min-width: 0;
 }
 
+.team-heading-identity {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    grid-column: 1;
+    min-width: 0;
+}
+
 .team-heading .team-code {
+    min-width: 0;
+    flex: 0 1 auto;
     grid-column: 1;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2019,11 +2028,12 @@ mark {
 }
 
 .team-heading .team-total {
-    grid-column: 2;
+    flex: 0 0 auto;
+    white-space: nowrap;
 }
 
 .team-note-preview {
-    grid-column: 5;
+    grid-column: 4;
     min-width: 0;
     overflow: hidden;
     color: var(--muted);
@@ -2034,13 +2044,13 @@ mark {
 }
 
 .team-heading-content .team-notes-divider {
-    grid-column: 3;
+    grid-column: 2;
     width: 2px;
     height: 26px;
 }
 
 .team-heading-content .team-note-button {
-    grid-column: 4;
+    grid-column: 3;
     width: 36px;
     min-width: 36px;
     height: 36px;
