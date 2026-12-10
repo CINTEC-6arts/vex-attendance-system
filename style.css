@@ -74,8 +74,22 @@
     --shadow: 0 18px 44px rgba(0, 0, 0, 0.28);
 }
 
-.team-note-button.has-note {
-    color: var(--accent);
+.team-note-control {
+    display: flex;
+    align-items: center;
+    grid-column: 2;
+    justify-self: start;
+    gap: 6px;
+    min-width: 0;
+    max-width: min(420px, 42vw);
+    padding: 2px 6px 2px 2px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+}
+
+.team-note-control.has-note {
+    border-color: rgba(255, 255, 255, .18);
+    background: rgba(8, 13, 24, .38);
 }
 
 [data-confidential-only][hidden] {
@@ -126,9 +140,6 @@
     overflow-wrap: anywhere;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
-    padding: 2px 3px;
-    margin: -2px -3px;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, .72), 0 0 3px rgba(0, 0, 0, .45);
 }
 
 .person-note[hidden] {
@@ -147,6 +158,39 @@
     gap: 8px;
     padding: 10px;
     background: transparent;
+}
+
+.person-note-control {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+    width: fit-content;
+    max-width: 100%;
+    min-width: 0;
+    padding: 2px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+}
+
+.person-note-control.has-note {
+    gap: 8px;
+    padding: 5px 8px 5px 5px;
+    border-color: rgba(255, 255, 255, .2);
+    background: rgba(8, 13, 24, .72);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .2);
+    backdrop-filter: blur(5px) saturate(.8);
+}
+
+.person-note-control.has-note .note-edit-button {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+}
+
+.person-note-control.has-note .note-edit-button:hover,
+.person-note-control.has-note .note-edit-button:focus-visible {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 body {
@@ -2030,7 +2074,7 @@ mark {
 
 .team-heading-content {
     display: grid;
-    grid-template-columns: minmax(0, min(200px, 42vw)) 36px minmax(0, 1fr);
+    grid-template-columns: minmax(0, min(200px, 42vw)) auto minmax(0, 1fr);
     align-items: center;
     gap: 10px;
     min-width: 0;
@@ -2058,19 +2102,8 @@ mark {
     white-space: nowrap;
 }
 
-.team-note-preview {
-    grid-column: 4;
-    min-width: 0;
-    overflow: hidden;
-    color: var(--muted);
-    font-size: 13px;
-    font-weight: 500;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
 .team-heading-content .team-note-button {
-    grid-column: 2;
+    flex: 0 0 36px;
     width: 36px;
     min-width: 36px;
     height: 36px;
@@ -2079,12 +2112,28 @@ mark {
     color: var(--muted);
 }
 
-.team-heading-content .team-note-button:hover,
-.team-heading-content .team-note-button:focus-visible,
-.team-heading-content .team-note-button.has-note {
+.team-note-control.has-note .team-note-button {
+    border-color: transparent;
+    background: transparent;
+    color: var(--accent);
+}
+
+.team-note-control .team-note-button:hover,
+.team-note-control .team-note-button:focus-visible {
     border-color: transparent;
     background: color-mix(in srgb, var(--accent) 12%, transparent);
     color: var(--accent);
+}
+
+.team-note-preview {
+    max-width: 360px;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .team-status-tallies {

@@ -487,14 +487,15 @@ function appendHeadingTally(container: HTMLElement, status: string, count: numbe
 
 function configureTeamNotes(group: HTMLElement, teamCode: string, division: core.Division): void {
     const note = core.getTeamNote(teamCode, division);
-    const preview = core.child<HTMLElement>(group, ".team-note-preview");
+    const noteControl = core.child<HTMLElement>(group, ".team-note-control");
+    noteControl.classList.toggle("has-note", Boolean(note));
+    const preview = core.child<HTMLElement>(noteControl, ".team-note-preview");
     preview.textContent = note;
     preview.hidden = !note;
     preview.title = note;
     const button = core.child<HTMLButtonElement>(group, "[data-team-note]");
     button.dataset.team = teamCode;
     button.dataset.division = division;
-    button.classList.toggle("has-note", Boolean(note));
     button.setAttribute("aria-label", note ? `Edit team notes for ${teamCode}` : `Add team notes for ${teamCode}`);
     button.title = note ? "Edit team notes" : "Add team notes";
 }
@@ -856,7 +857,9 @@ export function render(): void {
                     highlightText(person.querySelector(".person-name")!, record.name, query);
                     core.child<HTMLElement>(person, ".person-meta").textContent = `${display(record.school)} · ${display(record.dob)}`;
                     const studentNote = core.getStudentNote(record);
-                    const studentNoteElement = core.child<HTMLElement>(person, ".person-note");
+                    const noteControl = core.child<HTMLElement>(person, ".person-note-control");
+                    noteControl.classList.toggle("has-note", Boolean(studentNote));
+                    const studentNoteElement = core.child<HTMLElement>(noteControl, ".person-note");
                     studentNoteElement.textContent = studentNote;
                     studentNoteElement.hidden = !studentNote;
                     studentNoteElement.title = studentNote;
@@ -864,7 +867,6 @@ export function render(): void {
                     noteButton.dataset.team = record.teamCode;
                     noteButton.dataset.division = record.division;
                     noteButton.dataset.studentName = record.name;
-                    noteButton.classList.toggle("has-note", Boolean(studentNote));
                     noteButton.setAttribute("aria-label", studentNote
                         ? `Edit notes for ${record.name}`
                         : `Add notes for ${record.name}`);
