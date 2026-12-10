@@ -24,7 +24,18 @@ const hostPeers = new Map<string, RTCPeerConnection>();
 const hostChannels = new Map<string, RTCDataChannel>();
 const acceptedHostAnswers = new Set<string>();
 const discrepancies = new Map<string, { name: string; local: core.AttendanceStatus; incoming: core.AttendanceStatus }>();
-const pendingSyncChoices = new Map<string, { record: core.RecordEntry; incoming: core.AttendanceStatus }>();
+const pendingSyncChoices = new Map<string, {
+    record: core.RecordEntry;
+    incoming: core.AttendanceStatus;
+    sourceDevice: core.SyncDevice | null;
+}>();
+
+function isSyncDevice(value: unknown): value is core.SyncDevice {
+    if (!value || typeof value !== "object") return false;
+    const device = value as { id?: unknown; role?: unknown };
+    return typeof device.id === "string"
+        && (device.role === "hub" || device.role === "device");
+}
 
 function requireConfidentialAccess(): void {
     if (core.state.accessLevel !== "confidential") {
@@ -151,6 +162,10 @@ async function createSyncPayload(): Promise<string> {
         e: core.state.eventId,
         h: await core.getDatasetHash(),
         s: packedStatuses,
+        d: {
+            id: core.state.deviceId,
+            role: liveRole === LiveSyncRole.HOST ? "hub" : "device",
+        },
     };
     return JSON.stringify(payload);
 }
@@ -574,6 +589,7 @@ async function handleLiveQr(raw: string): Promise<boolean> {
 async function applyLiveSnapshot(raw: string, showChanges: boolean = true, initialGuest: boolean = false): Promise<void> {
     requireConfidentialAccess();
     const payload = JSON.parse(raw) as core.ParsedSyncPayload;
+    const sourceDevice = isSyncDevice(payload.d) ? payload.d : null;
     const validPayload = payload.e === core.state.eventId
         && typeof payload.h === "string"
         && ((payload.v === 2 && typeof payload.s === "string")
@@ -608,7 +624,7 @@ async function applyLiveSnapshot(raw: string, showChanges: boolean = true, initi
             overridden.push(`${record.name}: ${local} -> ${incoming}`);
             changedCount += 1;
         }
-        core.state.attendance[core.attendanceKey(record)] = incoming;
+        core.setAttendanceStatus(record, incoming, "live-sync", sourceDevice);
     });
 
     core.saveAttendance();
@@ -643,6 +659,7 @@ async function applySyncPayload(raw: string, liveInitial: boolean = false): Prom
         return;
     }
     const payload = JSON.parse(raw) as core.ParsedSyncPayload;
+    const sourceDevice = isSyncDevice(payload.d) ? payload.d : null;
     const validPayload = payload.e === core.state.eventId
         && typeof payload.h === "string"
         && ((payload.v === 2 && typeof payload.s === "string")
@@ -666,10 +683,10 @@ async function applySyncPayload(raw: string, liveInitial: boolean = false): Prom
         const local = core.getAttendanceStatus(record);
         if (local !== core.AttendanceStatus.UNPROCESSED && local !== incoming) {
             discrepancies.set(core.attendanceKey(record), { name: record.name, local, incoming });
-            pendingSyncChoices.set(core.attendanceKey(record), { record, incoming });
+            pendingSyncChoices.set(core.attendanceKey(record), { record, incoming, sourceDevice });
             return;
         }
-        core.state.attendance[core.attendanceKey(record)] = incoming;
+        core.setAttendanceStatus(record, incoming, "qr-sync", sourceDevice);
         importedCounts.set(incoming, (importedCounts.get(incoming) || 0) + 1);
     });
     core.saveAttendance();
@@ -935,7 +952,7 @@ core.applySyncReviewButton.addEventListener("click", async () => {
         const choice = pendingSyncChoices.get(button.dataset.syncChoice || "");
         const status = button.dataset.syncStatus;
         if (!choice || !status || !core.isAttendanceStatus(status)) return;
-        core.state.attendance[core.attendanceKey(choice.record)] = status;
+        core.setAttendanceStatus(choice.record, status, "qr-sync", choice.sourceDevice);
         appliedCount += 1;
     });
     core.saveAttendance();

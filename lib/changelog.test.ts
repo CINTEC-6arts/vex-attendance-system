@@ -1,0 +1,47 @@
+import { expect, test } from "bun:test";
+import { createChangelogCsv, createChangelogEntry } from "./changelog";
+import { unzipSync, zipSync } from "fflate";
+
+test("changelog entries export as escaped CSV with timestamps and change sources", () => {
+    const entry = createChangelogEntry("event-1", {
+        changeType: "attendance",
+        teamCode: "1234A",
+        division: "ES",
+        studentName: 'Alex "A", Example',
+        previousStatus: "unprocessed",
+        newStatus: "present",
+        source: "manual",
+        deviceId: "hub-12345678",
+        deviceName: "Hub (this device)",
+    }, new Date("2026-12-10T12:30:00.000Z"));
+
+    expect(entry.timestamp).toBe("2026-12-10T12:30:00.000Z");
+    expect(createChangelogCsv([entry], "Event 1")).toBe(
+        '\uFEFF"event","timestamp","change_type","team_code","division","student_name","previous_status","new_status","device_name","device_id","source"\r\n'
+        + '"Event 1","2026-12-10T12:30:00.000Z","attendance","1234A","ES","Alex ""A"", Example","unprocessed","present","Hub (this device)","hub-12345678","manual"',
+    );
+
+    const archive = unzipSync(zipSync({
+        "attendance.csv": new TextEncoder().encode("event,student_name,attendance_status"),
+        "changelog.csv": new TextEncoder().encode(createChangelogCsv([entry], "Event 1")),
+    }));
+    expect(Object.keys(archive).sort()).toEqual(["attendance.csv", "changelog.csv"]);
+    const downloadedChangelog = new TextDecoder().decode(archive["changelog.csv"]);
+    expect(downloadedChangelog).toContain('"previous_status","new_status","device_name","device_id","source"');
+    expect(downloadedChangelog).toContain('"unprocessed","present","Hub (this device)","hub-12345678","manual"');
+});
+
+test("legacy entries without device identity export with an unknown-device label", () => {
+    const entry = createChangelogEntry("event-1", {
+        changeType: "inspection",
+        teamCode: "1234A",
+        division: "ES",
+        studentName: "",
+        previousStatus: "not-inspected",
+        newStatus: "inspected",
+        source: "manual",
+    }, new Date("2026-12-10T12:30:00.000Z"));
+
+    expect(entry.deviceName).toBe("Unknown device");
+    expect(createChangelogCsv([entry], "Event 1")).toContain('"Unknown device","","manual"');
+});

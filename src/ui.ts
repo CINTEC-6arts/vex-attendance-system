@@ -1,4 +1,6 @@
 import * as app from "./app";
+import { createChangelogCsv } from "../lib/changelog";
+import { zipSync } from "fflate";
 import * as core from "./core";
 
 core.searchInput.addEventListener("input", (event) => {
@@ -160,13 +162,13 @@ core.results.addEventListener("click", (event) => {
         const team = inspectionButton.dataset.team;
         const division = inspectionButton.dataset.division;
         if (!team || (division !== core.Division.ES && division !== core.Division.MS)) return;
-        const key = core.inspectionKey(team, division);
         const currentStatus = core.getTeamInspectionStatus(team, division);
-        core.state.inspection[key] = currentStatus === core.InspectionStatus.INSPECTED
+        const nextStatus = currentStatus === core.InspectionStatus.INSPECTED
             ? core.InspectionStatus.PARTIALLY_INSPECTED
             : currentStatus === core.InspectionStatus.PARTIALLY_INSPECTED
                 ? core.InspectionStatus.NOT_INSPECTED
                 : core.InspectionStatus.INSPECTED;
+        core.setInspectionStatus(team, division, nextStatus);
         core.saveInspection();
         core.renderPreservingScrollCallback();
         return;
@@ -179,7 +181,7 @@ core.results.addEventListener("click", (event) => {
             .filter((record) => record.teamCode === teamButton.dataset.team && record.division === teamButton.dataset.division)
             .forEach((record) => {
                 const status = teamButton.dataset.teamStatus;
-                if (status && core.isAttendanceStatus(status)) core.state.attendance[core.attendanceKey(record)] = status;
+                if (status && core.isAttendanceStatus(status)) core.setAttendanceStatus(record, status);
             });
         core.saveAttendance();
         core.renderPreservingScrollCallback();
@@ -195,7 +197,7 @@ core.results.addEventListener("click", (event) => {
         const record = core.state.records.find((item) => item.teamCode === team && item.division === division && item.name === name);
         if (!record) return;
         if (!button.dataset.status || !core.isAttendanceStatus(button.dataset.status)) return;
-        core.state.attendance[core.attendanceKey(record)] = button.dataset.status;
+        core.setAttendanceStatus(record, button.dataset.status);
         core.saveAttendance();
         core.renderPreservingScrollCallback();
         return;
@@ -209,7 +211,7 @@ core.results.addEventListener("click", (event) => {
     if (!record) return;
     const currentStatus = core.getAttendanceStatus(record);
     const nextStatus = core.attendanceStatuses[(core.attendanceStatuses.indexOf(currentStatus) + 1) % core.attendanceStatuses.length];
-    core.state.attendance[core.attendanceKey(record)] = nextStatus;
+    core.setAttendanceStatus(record, nextStatus);
     core.saveAttendance();
     core.renderPreservingScrollCallback();
 });
@@ -217,11 +219,90 @@ core.results.addEventListener("click", (event) => {
 core.resetButton.addEventListener("click", async () => {
     if (core.state.accessLevel !== "confidential") return;
     const confirmed = await core.confirmPopup(
-        "Delete all saved attendance data for today? This cannot be undone.",
-        { title: "Reset attendance?", confirmLabel: "Delete", destructive: true },
+        "Delete all saved attendance and inspection data for this event? This cannot be undone.",
+        { title: "Reset event data?", confirmLabel: "Delete", destructive: true },
     );
     if (!confirmed) return;
-    core.state.records.forEach((record) => { delete core.state.attendance[core.attendanceKey(record)]; });
+    const eventKeyPrefix = `${core.state.eventId}:`;
+    core.state.records.forEach((record) => {
+        core.setAttendanceStatus(record, core.AttendanceStatus.UNPROCESSED, "reset");
+    });
+    Object.keys(core.state.attendance)
+        .filter((key) => key.startsWith(eventKeyPrefix))
+        .forEach((key) => { delete core.state.attendance[key]; });
+    const inspectionTeams = new Map<string, { teamCode: string; division: core.Division }>();
+    core.state.records.forEach((record) => {
+        inspectionTeams.set(`${record.teamCode}|${record.division}`, {
+            teamCode: record.teamCode,
+            division: record.division,
+        });
+    });
+    Object.keys(core.state.inspection)
+        .filter((key) => key.startsWith(eventKeyPrefix))
+        .forEach((key) => {
+            const remainder = key.slice(eventKeyPrefix.length);
+            const lastSeparator = remainder.lastIndexOf(":");
+            if (lastSeparator < 0) return;
+            const teamCode = remainder.slice(0, lastSeparator);
+            const division = remainder.slice(lastSeparator + 1);
+            if (division !== core.Division.ES && division !== core.Division.MS) return;
+            inspectionTeams.set(`${teamCode}|${division}`, { teamCode, division });
+        });
+    inspectionTeams.forEach(({ teamCode, division }) => {
+        core.setInspectionStatus(teamCode, division, core.InspectionStatus.NOT_INSPECTED, "reset");
+    });
+    Object.keys(core.state.inspection)
+        .filter((key) => key.startsWith(eventKeyPrefix))
+        .forEach((key) => { delete core.state.inspection[key]; });
     core.saveAttendance();
+    core.saveInspection();
     app.render();
+});
+
+core.retryConfidentialAccessButton.addEventListener("click", () => {
+    void app.retryConfidentialAccess();
+});
+
+core.exportAttendanceButton.addEventListener("click", () => {
+    if (core.state.accessLevel !== "confidential" || !core.state.eventId) return;
+    const eventName = core.events.find((event) => event.id === core.state.eventId)?.label || core.state.eventId;
+    const escapeCsv = (value: string): string => `"${value.replace(/"/g, '""')}"`;
+    const rows = [
+        [
+            "event",
+            "team_code",
+            "division",
+            "organisation",
+            "student_name",
+            "date_of_birth",
+            "school",
+            "attendance_status",
+            "inspection_status",
+        ],
+        ...core.state.records.map((record) => [
+            eventName,
+            record.teamCode,
+            record.division,
+            record.organisation,
+            record.name,
+            record.dob,
+            record.school,
+            core.getAttendanceStatus(record),
+            core.getTeamInspectionStatus(record.teamCode, record.division),
+        ]),
+    ];
+    const attendanceCsv = `\uFEFF${rows.map((row) => row.map(escapeCsv).join(",")).join("\r\n")}`;
+    const changelog = core.state.changelog.filter((entry) => entry.eventId === core.state.eventId);
+    const changelogCsv = createChangelogCsv(changelog, eventName);
+    const archive = zipSync({
+        "attendance.csv": new TextEncoder().encode(attendanceCsv),
+        "changelog.csv": new TextEncoder().encode(changelogCsv),
+    });
+    const fileName = `${core.state.eventId}-attendance-${new Date().toISOString().slice(0, 10)}.zip`;
+    const url = URL.createObjectURL(new Blob([archive], { type: "application/zip" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
 });
