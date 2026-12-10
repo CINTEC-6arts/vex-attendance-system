@@ -92,9 +92,16 @@
     cursor: pointer;
 }
 
+.team-note-control:not(.has-note) {
+    display: grid;
+    place-items: center;
+    gap: 0;
+    padding: 0;
+}
+
 .team-note-control.has-note {
     gap: 6px;
-    padding: 3px 14px 3px 6px;
+    padding: 3px 8px;
     border-color: rgba(255, 255, 255, .16);
     background: rgba(8, 13, 24, .3);
     backdrop-filter: blur(5px) saturate(.8);
@@ -191,12 +198,22 @@
     cursor: pointer;
 }
 
+.person-note-control:not(.has-note) {
+    display: grid;
+    place-items: center;
+    gap: 0;
+    padding: 0;
+}
+
 .person-note-control.has-note {
+    flex: 0 1 auto;
+    width: fit-content;
+    height: auto;
+    min-height: 36px;
     gap: 6px;
-    padding: 3px 14px 3px 6px;
+    padding: 3px 8px;
     border-color: rgba(255, 255, 255, .16);
     background: rgba(8, 13, 24, .3);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, .24);
     backdrop-filter: blur(5px) saturate(.8);
 }
 
@@ -2135,7 +2152,7 @@ mark {
     min-width: 36px;
     height: auto;
     min-height: 36px;
-    padding: 3px 14px 3px 6px;
+    padding: 3px 8px;
     border-color: transparent;
     background: transparent;
     color: var(--muted);
@@ -2145,10 +2162,22 @@ mark {
     cursor: pointer;
 }
 
+.team-heading-content .team-note-button:not(.has-note) {
+    display: grid;
+    place-items: center;
+    gap: 0;
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
+}
+
 .team-heading-content .team-note-button.has-note {
     border-color: rgba(255, 255, 255, .16);
     background: rgba(8, 13, 24, .3);
     color: var(--accent);
+    padding: 3px 8px;
 }
 
 .team-note-control.has-note .team-note-preview {

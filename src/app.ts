@@ -489,10 +489,16 @@ function configureTeamNotes(group: HTMLElement, teamCode: string, division: core
     const note = core.getTeamNote(teamCode, division);
     const noteControl = core.child<HTMLElement>(group, ".team-note-control");
     noteControl.classList.toggle("has-note", Boolean(note));
-    const preview = core.child<HTMLElement>(noteControl, ".team-note-preview");
-    preview.textContent = note;
-    preview.hidden = !note;
-    preview.title = note;
+    const preview = noteControl.querySelector<HTMLElement>(".team-note-preview");
+    if (note) {
+        const notePreview = preview || document.createElement("span");
+        notePreview.className = "team-note-preview";
+        notePreview.textContent = note;
+        notePreview.title = note;
+        if (!preview) noteControl.append(notePreview);
+    } else {
+        preview?.remove();
+    }
     const button = core.child<HTMLButtonElement>(group, "[data-team-note]");
     button.dataset.team = teamCode;
     button.dataset.division = division;
@@ -859,10 +865,16 @@ export function render(): void {
                     const studentNote = core.getStudentNote(record);
                     const noteControl = core.child<HTMLButtonElement>(person, "[data-student-note]");
                     noteControl.classList.toggle("has-note", Boolean(studentNote));
-                    const studentNoteElement = core.child<HTMLElement>(noteControl, ".person-note");
-                    studentNoteElement.textContent = studentNote;
-                    studentNoteElement.hidden = !studentNote;
-                    studentNoteElement.title = studentNote;
+                    const studentNoteElement = noteControl.querySelector<HTMLElement>(".person-note");
+                    if (studentNote) {
+                        const notePreview = studentNoteElement || document.createElement("span");
+                        notePreview.className = "person-note";
+                        notePreview.textContent = studentNote;
+                        notePreview.title = studentNote;
+                        if (!studentNoteElement) noteControl.append(notePreview);
+                    } else {
+                        studentNoteElement?.remove();
+                    }
                     noteControl.dataset.team = record.teamCode;
                     noteControl.dataset.division = record.division;
                     noteControl.dataset.studentName = record.name;
