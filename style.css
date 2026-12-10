@@ -2004,7 +2004,7 @@ mark {
 
 .team-heading-content {
     display: grid;
-    grid-template-columns: minmax(0, min(260px, 42vw)) 2px 40px minmax(0, 1fr);
+    grid-template-columns: minmax(0, min(200px, 42vw)) 2px 40px minmax(0, 1fr);
     align-items: center;
     gap: 10px;
     min-width: 0;
