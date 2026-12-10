@@ -142,7 +142,7 @@
     align-items: flex-end;
     gap: 8px;
     padding: 24px 10px 10px;
-    background: linear-gradient(transparent, rgba(5, 9, 17, .88) 45%);
+    background: linear-gradient(transparent, rgba(5, 9, 17, .58) 45%);
 }
 
 body {
