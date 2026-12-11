@@ -2481,6 +2481,7 @@ mark {
     border-radius: 8px;
     background: rgba(200, 61, 75, .2);
     color: var(--absent);
+    backdrop-filter: blur(5px) saturate(.8);
     cursor: pointer;
 }
 
