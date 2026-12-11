@@ -98,8 +98,14 @@ async function startSyncCamera(
     live: boolean = false,
 ): Promise<void> {
     stopSyncCamera();
+    const videoConstraints: MediaTrackConstraints = {
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+    };
+    if (deviceId) videoConstraints.deviceId = { exact: deviceId };
+    else videoConstraints.facingMode = { ideal: "environment" };
     syncStream = await navigator.mediaDevices.getUserMedia({
-        video: deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: "environment" } },
+        video: videoConstraints,
     });
     video.srcObject = syncStream;
     await video.play();
@@ -113,6 +119,25 @@ async function startSyncCamera(
     selectWrap.hidden = devices.length < 2;
     if (live) liveScanLoopActive = true;
     else scanLoopActive = true;
+}
+
+async function detectQrCode(
+    video: HTMLVideoElement,
+    detector: BarcodeDetector | null,
+    canvas: HTMLCanvasElement,
+    context: CanvasRenderingContext2D | null,
+): Promise<string | undefined> {
+    if (detector) {
+        const codes = await detector.detect(video);
+        const detected = codes[0]?.rawValue;
+        if (detected) return detected;
+    }
+    if (!context) return undefined;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const image = context.getImageData(0, 0, canvas.width, canvas.height);
+    return jsQR(image.data, image.width, image.height)?.data;
 }
 
 function closeSyncDialog(): void {
@@ -904,17 +929,12 @@ async function openQrSync(): Promise<void> {
         : null;
     const scan = async (): Promise<void> => {
         if (!scanLoopActive || !syncStream || core.syncVideo.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
-        let rawValue: string | undefined;
-        if (detector) {
-            const codes = await detector.detect(core.syncVideo);
-            rawValue = codes[0]?.rawValue;
-        } else if (core.syncScanContext) {
-            core.syncScanCanvas.width = core.syncVideo.videoWidth;
-            core.syncScanCanvas.height = core.syncVideo.videoHeight;
-            core.syncScanContext.drawImage(core.syncVideo, 0, 0, core.syncScanCanvas.width, core.syncScanCanvas.height);
-            const image = core.syncScanContext.getImageData(0, 0, core.syncScanCanvas.width, core.syncScanCanvas.height);
-            rawValue = jsQR(image.data, image.width, image.height)?.data;
-        }
+        const rawValue = await detectQrCode(
+            core.syncVideo,
+            detector,
+            core.syncScanCanvas,
+            core.syncScanContext,
+        );
         if (rawValue) {
             const now = Date.now();
             if (rawValue !== lastScannedPayload || now - lastScannedAt > 1500) {
@@ -963,17 +983,12 @@ async function openLiveSync(): Promise<void> {
         : null;
     const scan = async (): Promise<void> => {
         if (!liveScanLoopActive || !syncStream || core.liveSyncVideo.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
-        let rawValue: string | undefined;
-        if (detector) {
-            const codes = await detector.detect(core.liveSyncVideo);
-            rawValue = codes[0]?.rawValue;
-        } else if (core.liveSyncScanContext) {
-            core.liveSyncScanCanvas.width = core.liveSyncVideo.videoWidth;
-            core.liveSyncScanCanvas.height = core.liveSyncVideo.videoHeight;
-            core.liveSyncScanContext.drawImage(core.liveSyncVideo, 0, 0, core.liveSyncScanCanvas.width, core.liveSyncScanCanvas.height);
-            const image = core.liveSyncScanContext.getImageData(0, 0, core.liveSyncScanCanvas.width, core.liveSyncScanCanvas.height);
-            rawValue = jsQR(image.data, image.width, image.height)?.data;
-        }
+        const rawValue = await detectQrCode(
+            core.liveSyncVideo,
+            detector,
+            core.liveSyncScanCanvas,
+            core.liveSyncScanContext,
+        );
         if (rawValue) {
             const now = Date.now();
             if (rawValue !== lastScannedPayload || now - lastScannedAt > 1500) {
