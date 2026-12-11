@@ -464,6 +464,9 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
         liveInitialSnapshotPending = true;
         startLiveKeepAlive();
         void broadcastLiveSnapshot();
+        void createLiveHostOffer().catch((liveError) => {
+            core.showErrorPopup(liveError instanceof Error ? liveError.message : String(liveError));
+        });
     });
     channel.addEventListener("close", () => {
         hostChannels.delete(session);
@@ -527,8 +530,18 @@ async function createLiveHostOffer(): Promise<void> {
         margin: 2,
         width: 420,
     });
-    core.liveSyncMessage.textContent = "Let a device scan this live-sync offer.";
-    setLiveSyncStatus("Live host offer ready");
+    const connectedDevices = [...hostChannels.values()]
+        .filter((hostChannel) => hostChannel.readyState === "open")
+        .length;
+    core.liveSyncMessage.textContent = connectedDevices
+        ? `${connectedDevices} device${connectedDevices === 1 ? "" : "s"} connected. Let another device scan this offer.`
+        : "Let a device scan this live-sync offer.";
+    setLiveSyncStatus(
+        connectedDevices
+            ? `Live host: ${connectedDevices} device${connectedDevices === 1 ? "" : "s"} connected`
+            : "Live host offer ready",
+        connectedDevices > 0,
+    );
 }
 
 async function joinLiveHostOffer(raw: string, compressed: boolean = false): Promise<void> {
