@@ -5,6 +5,7 @@ import {
     WrongPasswordError,
 } from "./packedData";
 import { parseCSVRows } from "../lib/csv";
+import { getActiveStudents } from "../lib/removedStudents";
 import { getStudentWarnings } from "../lib/studentWarnings";
 import type { PackedEventData } from "../lib/types";
 
@@ -370,12 +371,15 @@ function getTeamGradient(records: core.RecordEntry[], width: number | null = nul
         [core.AttendanceStatus.FLAGGED]: "#73500d",
     };
     const statuses = [core.AttendanceStatus.PRESENT, core.AttendanceStatus.ABSENT, core.AttendanceStatus.FLAGGED, core.AttendanceStatus.UNPROCESSED];
-    const total = records.length;
+    const activeRecords = getActiveStudents(core.state.eventId, records, core.state.removedStudents);
+    const total = activeRecords.length;
     let position = 0;
     const stops: string[] = [];
 
+    if (!total) return `linear-gradient(90deg, ${colors[core.AttendanceStatus.UNPROCESSED]}, ${colors[core.AttendanceStatus.UNPROCESSED]})`;
+
     statuses.forEach((status) => {
-        const percentage = records.filter((record) => core.getAttendanceStatus(record) === status).length / total * 100;
+        const percentage = activeRecords.filter((record) => core.getAttendanceStatus(record) === status).length / total * 100;
         if (percentage === 0) return;
         const start = width === null ? `${position}%` : `${position / 100 * width}px`;
         const end = width === null ? `${position + percentage}%` : `${(position + percentage) / 100 * width}px`;
@@ -461,6 +465,7 @@ function updateClearFiltersButton(): void {
 }
 
 function getTeamStatusFlags(teamRecords: core.RecordEntry[]): Set<core.AttendanceStatus> {
+    teamRecords = getActiveStudents(core.state.eventId, teamRecords, core.state.removedStudents);
     const statuses = new Set<core.AttendanceStatus>();
     if (teamRecords.length && teamRecords.every((record) =>
         core.getAttendanceStatus(record) === core.AttendanceStatus.UNPROCESSED
@@ -642,11 +647,12 @@ export function render(): void {
             && (!selectedDivisions.length || selectedDivisions.includes(record.division))
             && matchesInspection;
     });
-    const matchingTeams = new Set(searchFiltered
+    const activeSearchFiltered = getActiveStudents(core.state.eventId, searchFiltered, core.state.removedStudents);
+    const matchingTeams = new Set(activeSearchFiltered
         .filter((record) => {
             if (!selectedStatuses.length) return true;
             if (core.state.statusFilterMode === "team") {
-                const teamRecords = searchFiltered.filter((item) =>
+                const teamRecords = activeSearchFiltered.filter((item) =>
                     item.teamCode === record.teamCode && (!selectedDivisions.length || selectedDivisions.includes(item.division))
                 );
                 const teamFlags = getTeamStatusFlags(teamRecords);
@@ -660,13 +666,16 @@ export function render(): void {
             && (!selectedDivisions.length || selectedDivisions.includes(record.division)))
         : searchFiltered;
     const filteredTeams = new Set(filtered.map((record) => record.teamCode));
+    const filteredActiveTeams = new Set(
+        getActiveStudents(core.state.eventId, filtered, core.state.removedStudents)
+            .map((record) => record.teamCode),
+    );
 
     core.resultCount.replaceChildren();
-    const takenAttendanceTeamCount = document.createElement("strong");
-    takenAttendanceTeamCount.textContent = String([...new Set(core.state.records.filter((record) => core.getAttendanceStatus(record) !== "unprocessed").map((record) => record.teamCode))].length);
     const totalTeamCount = document.createElement("strong");
-    totalTeamCount.textContent = String([...new Set(core.state.records.map((record) => record.teamCode))].length);
-    const teamStatuses = core.state.records.reduce((teams, record) => {
+    const activeRecords = getActiveStudents(core.state.eventId, core.state.records, core.state.removedStudents);
+    totalTeamCount.textContent = String([...new Set(activeRecords.map((record) => record.teamCode))].length);
+    const teamStatuses = activeRecords.reduce((teams, record) => {
         const team = teams.get(record.teamCode) || new Set();
         team.add(core.getAttendanceStatus(record));
         teams.set(record.teamCode, team);
@@ -748,7 +757,7 @@ export function render(): void {
         || (selectedDivisions.length != 0 && selectedDivisions.length != Object.values(core.Division).length)
         || (selectedStatuses.length != 0 && selectedStatuses.length != Object.values(core.AttendanceStatus).length)
         || (selectedInspectionFilters.length != 0 && selectedInspectionFilters.length != Object.values(core.InspectionStatus).length);
-    core.statusElement.textContent = `${filteredTeams.size} / ${totalTeamCount.textContent} shown${isFiltered ? " · filtered" : ""}`;
+    core.statusElement.textContent = `${filteredActiveTeams.size} / ${totalTeamCount.textContent} shown${isFiltered ? " · filtered" : ""}`;
     core.results.replaceChildren();
 
     if (!filteredTeams.size) {
@@ -777,7 +786,10 @@ export function render(): void {
         .forEach(([organisation, teams]) => {
             const organisationGroup = core.organisationTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
             highlightText(core.child<HTMLElement>(organisationGroup, ".organisation-name"), organisation, query);
-            core.child<HTMLElement>(organisationGroup, ".organisation-total").textContent = `${teams.length} ${teams.length === 1 ? "team" : "teams"}`;
+            const activeOrganisationTeams = teams.filter(([, records]) =>
+                getActiveStudents(core.state.eventId, records, core.state.removedStudents).length > 0
+            );
+            core.child<HTMLElement>(organisationGroup, ".organisation-total").textContent = `${activeOrganisationTeams.length} ${activeOrganisationTeams.length === 1 ? "team" : "teams"}`;
             const organisationTallies = core.child<HTMLElement>(organisationGroup, ".organisation-tallies");
             const organisationStatusCounts = { unprocessed: 0, present: 0, absent: 0, flagged: 0 };
             teams.forEach(([groupKey]) => {
@@ -810,7 +822,14 @@ export function render(): void {
                 const teamRecords = core.state.records.filter((record) => record.teamCode === team && record.division === division);
                 group.style.setProperty("--team-gradient", getTeamGradient(teamRecords));
                 highlightText(core.child<HTMLElement>(group, ".team-code"), `${team} · ${division}`, query);
-                core.child<HTMLElement>(group, ".team-total").textContent = `${records.length} ${records.length === 1 ? "person" : "people"}`;
+                const activeTeamRecords = getActiveStudents(core.state.eventId, teamRecords, core.state.removedStudents);
+                const activeTeamStatusCounts = { unprocessed: 0, present: 0, absent: 0, flagged: 0 };
+                activeTeamRecords.forEach((record) => {
+                    activeTeamStatusCounts[core.getAttendanceStatus(record)] += 1;
+                });
+                const visibleActiveRecords = getActiveStudents(core.state.eventId, records, core.state.removedStudents);
+                core.child<HTMLElement>(group, ".team-total").textContent =
+                    `${visibleActiveRecords.length} ${visibleActiveRecords.length === 1 ? "person" : "people"}`;
                 configureTeamNotes(group, team, division as core.Division);
                 const inspectionStatus = core.getTeamInspectionStatus(team, division as core.Division);
                 group.classList.toggle("inspected", inspectionStatus === core.InspectionStatus.INSPECTED);
@@ -836,9 +855,7 @@ export function render(): void {
                     button.dataset.division = division;
                     const status = button.dataset.teamStatus as core.AttendanceStatus;
                     const badge = core.child<HTMLElement>(button, ".team-tally-badge");
-                    badge.textContent = String(teamRecords.filter((record) =>
-                        core.getAttendanceStatus(record) === status
-                    ).length);
+                    badge.textContent = String(activeTeamStatusCounts[status]);
                 });
                 const teamHeading = core.child<HTMLElement>(group, ".team-heading");
                 const members = core.child<HTMLElement>(group, ".team-members");
@@ -867,6 +884,8 @@ export function render(): void {
                     const person = core.personTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
                     const currentStatus = core.getAttendanceStatus(record);
                     person.classList.add(currentStatus);
+                    const removed = core.isStudentRemoved(record);
+                    person.classList.toggle("removed", removed);
                     const imageFrame = core.child<HTMLElement>(person, ".person-image-frame");
                     const image = core.child<HTMLImageElement>(imageFrame, ".person-image");
                     const imagePlaceholder = core.child<HTMLElement>(imageFrame, ".person-image-placeholder");
@@ -928,7 +947,21 @@ export function render(): void {
                         ? `Edit notes for ${record.name}`
                         : `Add notes for ${record.name}`);
                     noteControl.title = studentNote ? "Edit student notes" : "Add student notes";
-                    core.child<HTMLElement>(person, ".status-placeholder").replaceWith(createStatusButtons(record, currentStatus));
+                    const actions = core.child<HTMLElement>(person, ".person-actions");
+                    core.child<HTMLElement>(actions, ".status-placeholder").replaceWith(createStatusButtons(record, currentStatus));
+                    const removeButton = core.child<HTMLButtonElement>(actions, "[data-remove-student]");
+                    core.child<HTMLElement>(actions, ".person-removed-label").hidden = !removed;
+                    removeButton.dataset.team = record.teamCode;
+                    removeButton.dataset.division = record.division;
+                    removeButton.dataset.studentName = record.name;
+                    removeButton.setAttribute("aria-label", removed ? `Restore ${record.name}` : `Mark ${record.name} as removed`);
+                    removeButton.title = removed ? "Restore student" : "Mark as removed";
+                    core.child<HTMLElement>(removeButton, ".material-symbols-outlined").textContent =
+                        removed ? "person_add" : "person_remove";
+                    actions.classList.toggle("student-removed", removed);
+                    actions.querySelectorAll<HTMLButtonElement>("[data-status]").forEach((button) => {
+                        button.disabled = removed;
+                    });
                     membersContent.append(person);
                 });
                 organisationTeams.append(group);

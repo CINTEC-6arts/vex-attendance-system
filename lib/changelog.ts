@@ -1,7 +1,7 @@
 export type ChangelogEntry = {
     timestamp: string;
     eventId: string;
-    changeType: "attendance" | "inspection" | "team-note" | "student-note";
+    changeType: "attendance" | "inspection" | "team-note" | "student-note" | "student-removal";
     teamCode: string;
     division: string;
     studentName: string;

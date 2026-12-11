@@ -2446,6 +2446,53 @@ mark {
     padding: 16px;
 }
 
+.person-row.removed {
+    filter: grayscale(1);
+    opacity: .48;
+}
+
+.person-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.person-remove-button {
+    display: inline-grid;
+    place-items: center;
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: rgba(8, 13, 24, .38);
+    color: var(--muted);
+    cursor: pointer;
+}
+
+.person-removed-label {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 650;
+}
+
+.person-removed-label[hidden] {
+    display: none;
+}
+
+.person-remove-button:hover,
+.person-remove-button:focus-visible {
+    border-color: var(--warning-border);
+    color: var(--warning);
+}
+
+.person-remove-button .material-symbols-outlined {
+    font-size: 19px;
+}
+
 .person-name {
     display: block;
     margin: 0;

@@ -49,6 +49,22 @@ test("note changes export previous and new note text", () => {
     );
 });
 
+test("student removals export their old and new active states", () => {
+    const entry = createChangelogEntry("event-1", {
+        changeType: "student-removal",
+        teamCode: "1234A",
+        division: "ES",
+        studentName: "Alex Example",
+        previousStatus: "active",
+        newStatus: "removed",
+        source: "manual",
+    });
+
+    expect(createChangelogCsv([entry], "Event 1")).toContain(
+        '"student-removal","1234A","ES","Alex Example","active","removed","Unknown device","","manual"',
+    );
+});
+
 test("legacy entries without device identity export with an unknown-device label", () => {
     const entry = createChangelogEntry("event-1", {
         changeType: "inspection",

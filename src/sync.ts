@@ -186,13 +186,14 @@ async function createSyncPayload(): Promise<string> {
     bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
     const packedStatuses = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     const payload: core.SyncPayload = {
-        v: 5,
+        v: 6,
         m: core.state.accessLevel,
         e: core.state.eventId,
         h: core.state.accessLevel === "confidential"
             ? await core.getDatasetHash()
             : await core.getInspectionDatasetHash(),
         s: core.state.accessLevel === "confidential" ? packedStatuses : "",
+        r: core.state.accessLevel === "confidential" ? core.getRemovedStudentIndices() : [],
         d: {
             id: core.state.deviceId,
             role: liveRole === LiveSyncRole.HOST ? "hub" : "device",
@@ -214,6 +215,16 @@ function decodePackedStatuses(value: string): Array<[number, core.AttendanceStat
         if (status !== core.AttendanceStatus.UNPROCESSED) statuses.push([index, status]);
     });
     return statuses;
+}
+
+function isRemovedStudentIndices(value: unknown): value is number[] {
+    return Array.isArray(value)
+        && value.every((index) =>
+            typeof index === "number"
+            && Number.isInteger(index)
+            && index >= 0
+            && index < core.state.records.length
+        );
 }
 
 async function refreshSyncQr(): Promise<void> {
@@ -624,11 +635,12 @@ async function applyLiveSnapshot(raw: string, showChanges: boolean = true, initi
     requireConfidentialAccess();
     const payload = JSON.parse(raw) as core.ParsedSyncPayload;
     if (
-        payload.v !== 5
+        payload.v !== 6
         || payload.m !== "confidential"
         || payload.e !== core.state.eventId
         || typeof payload.h !== "string"
         || typeof payload.s !== "string"
+        || !isRemovedStudentIndices(payload.r)
         || !isSyncDevice(payload.d)
         || !isSyncNotes(payload.n)
     ) {
@@ -639,6 +651,7 @@ async function applyLiveSnapshot(raw: string, showChanges: boolean = true, initi
         throw new Error("The live sync data.csv fingerprint does not match this device.");
     }
     core.mergeEventNotes(payload.n, "live-sync", sourceDevice);
+    core.mergeRemovedStudentIndices(payload.r, "live-sync", sourceDevice);
 
     const statuses = decodePackedStatuses(payload.s);
     const overridden: string[] = [];
@@ -699,11 +712,12 @@ async function applySyncPayload(raw: string, liveInitial: boolean = false): Prom
     }
     const payload = JSON.parse(raw) as core.ParsedSyncPayload;
     if (
-        payload.v !== 5
+        payload.v !== 6
         || (payload.m !== "confidential" && payload.m !== "permissive")
         || payload.e !== core.state.eventId
         || typeof payload.h !== "string"
         || typeof payload.s !== "string"
+        || !isRemovedStudentIndices(payload.r)
         || !isSyncDevice(payload.d)
         || !isSyncNotes(payload.n)
     ) {
@@ -713,7 +727,7 @@ async function applySyncPayload(raw: string, liveInitial: boolean = false): Prom
     if (core.state.accessLevel === "permissive" && payload.m !== "permissive") {
         throw new Error("Permissive access can only receive team-note syncs.");
     }
-    if (payload.m === "permissive" && (payload.s !== "" || payload.n.students.length > 0)) {
+    if (payload.m === "permissive" && (payload.s !== "" || payload.r.length > 0 || payload.n.students.length > 0)) {
         throw new Error("This team-note sync contains restricted attendance or student data.");
     }
     const expectedHash = payload.m === "permissive"
@@ -734,6 +748,7 @@ async function applySyncPayload(raw: string, liveInitial: boolean = false): Prom
     requireConfidentialAccess();
     const sourceDevice = payload.d;
     core.mergeEventNotes(payload.n, "qr-sync", sourceDevice);
+    core.mergeRemovedStudentIndices(payload.r, "qr-sync", sourceDevice);
     discrepancies.clear();
     pendingSyncChoices.clear();
     const importedCounts = new Map<core.AttendanceStatus, number>(core.attendanceStatuses.map((status) => [status, 0]));

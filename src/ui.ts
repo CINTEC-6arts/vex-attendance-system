@@ -234,6 +234,20 @@ core.results.addEventListener("click", (event) => {
         return;
     }
 
+    const removeStudentButton = (event.target as Element).closest<HTMLButtonElement>("[data-remove-student]");
+    if (removeStudentButton) {
+        if (core.state.accessLevel !== "confidential") return;
+        const record = core.state.records.find((item) =>
+            item.teamCode === removeStudentButton.dataset.team
+            && item.division === removeStudentButton.dataset.division
+            && item.name === removeStudentButton.dataset.studentName
+        );
+        if (!record) return;
+        core.setStudentRemoved(record, !core.isStudentRemoved(record));
+        core.renderPreservingScrollCallback();
+        return;
+    }
+
     const inspectionButton = (event.target as Element).closest<HTMLButtonElement>("[data-team-inspection]");
     if (inspectionButton) {
         if (!core.state.accessLevel) return;
@@ -256,7 +270,9 @@ core.results.addEventListener("click", (event) => {
     if (teamButton) {
         if (core.state.accessLevel !== "confidential") return;
         core.state.records
-            .filter((record) => record.teamCode === teamButton.dataset.team && record.division === teamButton.dataset.division)
+            .filter((record) => record.teamCode === teamButton.dataset.team
+                && record.division === teamButton.dataset.division
+                && !core.isStudentRemoved(record))
             .forEach((record) => {
                 const status = teamButton.dataset.teamStatus;
                 if (status && core.isAttendanceStatus(status)) core.setAttendanceStatus(record, status);
@@ -273,7 +289,7 @@ core.results.addEventListener("click", (event) => {
         if (!attendance) return;
         const [team, division, name] = attendance.split(":");
         const record = core.state.records.find((item) => item.teamCode === team && item.division === division && item.name === name);
-        if (!record) return;
+        if (!record || core.isStudentRemoved(record)) return;
         if (!button.dataset.status || !core.isAttendanceStatus(button.dataset.status)) return;
         core.setAttendanceStatus(record, button.dataset.status);
         core.saveAttendance();
@@ -286,7 +302,7 @@ core.results.addEventListener("click", (event) => {
     const record = core.state.records.find((item) => item.teamCode === person.dataset.teamCode
         && item.division === person.dataset.division
         && item.name === person.dataset.personName);
-    if (!record) return;
+    if (!record || core.isStudentRemoved(record)) return;
     const currentStatus = core.getAttendanceStatus(record);
     const nextStatus = core.attendanceStatuses[(core.attendanceStatuses.indexOf(currentStatus) + 1) % core.attendanceStatuses.length];
     core.setAttendanceStatus(record, nextStatus);
@@ -297,7 +313,7 @@ core.results.addEventListener("click", (event) => {
 core.resetButton.addEventListener("click", async () => {
     if (core.state.accessLevel !== "confidential") return;
     const confirmed = await core.confirmPopup(
-        "Delete all saved attendance, inspection data, and notes for this event? This cannot be undone.",
+        "Delete all saved attendance, inspection data, notes, and removed-student marks for this event? This cannot be undone.",
         { title: "Reset event data?", confirmLabel: "Delete", destructive: true },
     );
     if (!confirmed) return;
@@ -333,6 +349,7 @@ core.resetButton.addEventListener("click", async () => {
         .filter((key) => key.startsWith(eventKeyPrefix))
         .forEach((key) => { delete core.state.inspection[key]; });
     core.resetEventNotes();
+    core.resetEventRemovedStudents();
     core.saveAttendance();
     core.saveInspection();
     app.render();
@@ -361,6 +378,7 @@ core.exportAttendanceButton.addEventListener("click", () => {
             "team_note",
             "attendance_status",
             "inspection_status",
+            "removed",
         ],
         ...core.state.records.map((record) => [
             eventName,
@@ -376,6 +394,7 @@ core.exportAttendanceButton.addEventListener("click", () => {
             core.getTeamNote(record.teamCode, record.division),
             core.getAttendanceStatus(record),
             core.getTeamInspectionStatus(record.teamCode, record.division),
+            String(core.isStudentRemoved(record)),
         ]),
     ];
     const attendanceCsv = `\uFEFF${rows.map((row) => row.map(escapeCsv).join(",")).join("\r\n")}`;

@@ -1,6 +1,7 @@
 
 import { createChangelogEntry, type ChangelogChange, type ChangelogEntry } from "../lib/changelog";
 import { mergeNoteEntries, type NoteEntry } from "../lib/notes";
+import { removedStudentKey } from "../lib/removedStudents";
 
 declare global {
     interface BarcodeDetectorOptions {
@@ -60,11 +61,12 @@ export type EventDefinition = {
     label: string;
 };
 export type SyncPayload = {
-    v: 5;
+    v: 6;
     m: AccessLevel;
     e: string;
     h: string;
     s: string;
+    r: number[];
     d: SyncDevice;
     n: SyncNotes;
 };
@@ -73,11 +75,12 @@ export type SyncDevice = {
     role: "hub" | "device";
 };
 export type ParsedSyncPayload = {
-    v?: 5;
+    v?: 6;
     m?: AccessLevel;
     e?: string;
     h?: string;
     s?: string;
+    r?: number[];
     d?: SyncDevice;
     n?: SyncNotes;
 };
@@ -135,6 +138,7 @@ export const state = {
     changelog: JSON.parse(localStorage.getItem("attendance-changelog") || "[]") as ChangelogEntry[],
     teamNotes: JSON.parse(localStorage.getItem("team-notes") || "{}") as Record<string, NoteEntry>,
     studentNotes: JSON.parse(localStorage.getItem("student-notes") || "{}") as Record<string, NoteEntry>,
+    removedStudents: JSON.parse(localStorage.getItem("removed-students") || "{}") as Record<string, boolean>,
     deviceId: localStorage.getItem("attendance-device-id") || crypto.randomUUID(),
 };
 localStorage.setItem("attendance-device-id", state.deviceId);
@@ -367,6 +371,60 @@ export function attendanceKey(record: RecordEntry): string {
 }
 export function getAttendanceStatus(record: RecordEntry): AttendanceStatus {
     return state.attendance[attendanceKey(record)] || AttendanceStatus.UNPROCESSED;
+}
+export function isStudentRemoved(record: RecordEntry): boolean {
+    return Boolean(state.removedStudents[removedStudentKey(state.eventId, record)]);
+}
+function updateStudentRemoved(
+    record: RecordEntry,
+    removed: boolean,
+    source: ChangelogChange["source"],
+    sourceDevice?: SyncDevice | null,
+): boolean {
+    const key = removedStudentKey(state.eventId, record);
+    if (isStudentRemoved(record) === removed) return false;
+    if (removed) state.removedStudents[key] = true;
+    else delete state.removedStudents[key];
+    appendChangelog({
+        changeType: "student-removal",
+        teamCode: record.teamCode,
+        division: record.division,
+        studentName: record.name,
+        previousStatus: removed ? "active" : "removed",
+        newStatus: removed ? "removed" : "active",
+        source,
+        ...getChangelogDevice(sourceDevice),
+    });
+    return true;
+}
+function saveRemovedStudents(): void {
+    localStorage.setItem("removed-students", JSON.stringify(state.removedStudents));
+    saveChangelog();
+    if (state.accessLevel === "confidential" && !syncRuntime.liveApplyingSnapshot) {
+        void broadcastLiveSnapshotCallback();
+    }
+}
+export function setStudentRemoved(record: RecordEntry, removed: boolean): void {
+    if (!updateStudentRemoved(record, removed, "manual")) return;
+    saveRemovedStudents();
+}
+export function getRemovedStudentIndices(): number[] {
+    return state.records.flatMap((record, index) => isStudentRemoved(record) ? [index] : []);
+}
+export function mergeRemovedStudentIndices(
+    removedIndices: number[],
+    source: ChangelogChange["source"],
+    sourceDevice?: SyncDevice | null,
+): void {
+    const removedSet = new Set(removedIndices);
+    let changed = false;
+    state.records.forEach((record, index) => {
+        changed = updateStudentRemoved(record, removedSet.has(index), source, sourceDevice) || changed;
+    });
+    if (changed) saveRemovedStudents();
+}
+export function resetEventRemovedStudents(): void {
+    mergeRemovedStudentIndices([], "reset");
 }
 export function inspectionKey(teamCode: string, division: Division): string {
     return `${state.eventId}:${teamCode}:${division}`;
