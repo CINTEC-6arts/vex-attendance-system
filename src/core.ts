@@ -67,6 +67,7 @@ export type SyncPayload = {
     e: string;
     h: string;
     s: string;
+    i: string;
     r: number[];
     d: SyncDevice;
     n: SyncNotes;
@@ -81,6 +82,7 @@ export type ParsedSyncPayload = {
     e?: string;
     h?: string;
     s?: string;
+    i?: string;
     r?: number[];
     d?: SyncDevice;
     n?: SyncNotes;
@@ -367,6 +369,24 @@ export async function getInspectionDatasetHash(): Promise<string> {
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
     return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+export function getEventInspectionTeams(): InspectionTeam[] {
+    const source = state.accessLevel === "permissive"
+        ? state.teams
+        : state.records.map((record) => ({
+            teamCode: record.teamCode,
+            division: record.division,
+            organisation: record.organisation,
+        }));
+    const teams = new Map<string, InspectionTeam>();
+    source.forEach((team) => {
+        teams.set(`${team.teamCode}|${team.division}`, team);
+    });
+    const compare = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0;
+    return [...teams.values()].sort((a, b) =>
+        compare(a.teamCode, b.teamCode)
+        || compare(a.division, b.division)
+    );
+}
 export function attendanceKey(record: RecordEntry): string {
     return `${state.eventId}:${record.teamCode}:${record.division}:${record.name}`;
 }
@@ -559,6 +579,9 @@ export function getTeamInspectionStatus(teamCode: string, division: Division): I
 export function saveInspection(): void {
     localStorage.setItem("inspection-status", JSON.stringify(state.inspection));
     saveChangelog();
+    if (state.accessLevel === "confidential" && !syncRuntime.liveApplyingSnapshot) {
+        void broadcastLiveSnapshotCallback();
+    }
 }
 export function saveAttendance(): void {
     if (state.accessLevel !== "confidential") return;

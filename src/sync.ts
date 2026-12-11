@@ -2,6 +2,7 @@ import * as QRCode from "qrcode";
 import jsQR from "jsqr";
 import * as core from "./core";
 import * as app from "./app";
+import { packInspectionStatuses, unpackInspectionStatuses } from "../lib/inspectionSync";
 
 let syncStream: MediaStream | null = null;
 let scanLoopActive = false;
@@ -220,6 +221,7 @@ async function createSyncPayload(): Promise<string> {
             ? await core.getDatasetHash()
             : await core.getInspectionDatasetHash(),
         s: core.state.accessLevel === "confidential" ? packedStatuses : "",
+        i: encodeInspectionStatuses(),
         r: core.state.accessLevel === "confidential" ? core.getRemovedStudentIndices() : [],
         d: {
             id: core.state.deviceId,
@@ -242,6 +244,44 @@ function decodePackedStatuses(value: string): Array<[number, core.AttendanceStat
         if (status !== core.AttendanceStatus.UNPROCESSED) statuses.push([index, status]);
     });
     return statuses;
+}
+
+const inspectionStatusCodes: core.InspectionStatus[] = [
+    core.InspectionStatus.NOT_INSPECTED,
+    core.InspectionStatus.PARTIALLY_INSPECTED,
+    core.InspectionStatus.INSPECTED,
+];
+
+function encodeInspectionStatuses(): string {
+    const teams = core.getEventInspectionTeams();
+    const statusCodes = teams.map((team) =>
+        inspectionStatusCodes.indexOf(core.getTeamInspectionStatus(team.teamCode, team.division))
+    );
+    return packInspectionStatuses(statusCodes);
+}
+
+function applyInspectionStatuses(
+    value: string | undefined,
+    source: "qr-sync" | "live-sync",
+    sourceDevice: core.SyncDevice,
+    preserveNotInspected: boolean = false,
+): void {
+    if (value === undefined) return;
+    const teams = core.getEventInspectionTeams();
+    const statusCodes = unpackInspectionStatuses(value, teams.length);
+    const statuses = teams.map((team, index) => {
+        const status = inspectionStatusCodes[statusCodes[index]];
+        if (!status) throw new Error("This sync payload contains an invalid inspection status.");
+        return { team, status };
+    });
+    let changed = false;
+    statuses.forEach(({ team, status }) => {
+        if (preserveNotInspected && status === core.InspectionStatus.NOT_INSPECTED) return;
+        if (core.getTeamInspectionStatus(team.teamCode, team.division) === status) return;
+        core.setInspectionStatus(team.teamCode, team.division, status, source, sourceDevice);
+        changed = true;
+    });
+    if (changed) core.saveInspection();
 }
 
 function isRemovedStudentIndices(value: unknown): value is number[] {
@@ -680,6 +720,7 @@ async function applyLiveSnapshot(raw: string, showChanges: boolean = true, initi
         || payload.e !== core.state.eventId
         || typeof payload.h !== "string"
         || typeof payload.s !== "string"
+        || (payload.i !== undefined && typeof payload.i !== "string")
         || !isRemovedStudentIndices(payload.r)
         || !isSyncDevice(payload.d)
         || !isSyncNotes(payload.n)
@@ -692,6 +733,7 @@ async function applyLiveSnapshot(raw: string, showChanges: boolean = true, initi
     }
     core.mergeEventNotes(payload.n, "live-sync", sourceDevice);
     core.mergeRemovedStudentIndices(payload.r, "live-sync", sourceDevice);
+    applyInspectionStatuses(payload.i, "live-sync", sourceDevice, initialGuest);
 
     const statuses = decodePackedStatuses(payload.s);
     const overridden: string[] = [];
@@ -757,6 +799,7 @@ async function applySyncPayload(raw: string, liveInitial: boolean = false): Prom
         || payload.e !== core.state.eventId
         || typeof payload.h !== "string"
         || typeof payload.s !== "string"
+        || (payload.i !== undefined && typeof payload.i !== "string")
         || !isRemovedStudentIndices(payload.r)
         || !isSyncDevice(payload.d)
         || !isSyncNotes(payload.n)
@@ -779,16 +822,25 @@ async function applySyncPayload(raw: string, liveInitial: boolean = false): Prom
             : "The data.csv fingerprint does not match this device.");
     }
     if (payload.m === "permissive") {
+        applyInspectionStatuses(payload.i, "qr-sync", payload.d);
         core.mergeEventNotes(payload.n, "qr-sync", payload.d);
         core.renderPreservingScrollCallback();
         await refreshSyncQr();
-        core.syncMessage.textContent = "Team notes synced. Share or scan the updated QR code.";
+        core.syncMessage.textContent = payload.i === undefined
+            ? "Team notes synced. Share or scan the updated QR code."
+            : "Inspection statuses and team notes synced. Share or scan the updated QR code.";
         return;
     }
     requireConfidentialAccess();
     const sourceDevice = payload.d;
     core.mergeEventNotes(payload.n, "qr-sync", sourceDevice);
     core.mergeRemovedStudentIndices(payload.r, "qr-sync", sourceDevice);
+    applyInspectionStatuses(
+        payload.i,
+        liveInitial ? "live-sync" : "qr-sync",
+        sourceDevice,
+        liveInitial,
+    );
     discrepancies.clear();
     pendingSyncChoices.clear();
     const importedCounts = new Map<core.AttendanceStatus, number>(core.attendanceStatuses.map((status) => [status, 0]));
