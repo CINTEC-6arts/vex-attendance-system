@@ -3,6 +3,7 @@ export type StudentSubmissionFields = {
     submittedStudentProof: string;
     submittedConsentForm: string;
     image: string;
+    duplicatedIn?: string;
 };
 
 export type StudentWarnings = {
@@ -10,6 +11,7 @@ export type StudentWarnings = {
     studentProofMissing: boolean;
     consentFormMissing: boolean;
     imageMissing: boolean;
+    duplicateTeamCode: string | null;
 };
 
 function parseBooleanFlag(value: string | undefined): boolean | null {
@@ -27,5 +29,6 @@ export function getStudentWarnings(fields: StudentSubmissionFields): StudentWarn
         studentProofMissing: parseBooleanFlag(fields.submittedStudentProof) !== true,
         consentFormMissing: parseBooleanFlag(fields.submittedConsentForm) !== true,
         imageMissing: !fields.image.trim(),
+        duplicateTeamCode: fields.duplicatedIn?.trim() || null,
     };
 }

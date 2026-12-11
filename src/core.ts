@@ -44,6 +44,7 @@ export type RecordEntry = {
     submittedStudentProof: string;
     submittedConsentForm: string;
     withinDivisionAgeRange: string;
+    duplicatedIn: string;
 };
 export type InspectionTeam = {
     teamCode: string;

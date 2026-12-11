@@ -227,8 +227,23 @@ function parseCSV(text: string): core.RecordEntry[] {
             submittedStudentProof: record.submittedstudentproof,
             submittedConsentForm: record.submittedconsentform,
             withinDivisionAgeRange: record.withindivisionagerange,
+            duplicatedIn: record.duplicatedin || "",
         };
     });
+}
+
+function createWarningBadge(label: string, description: string): HTMLElement {
+    const badge = document.createElement("span");
+    badge.className = "person-warning";
+    badge.title = description;
+    badge.setAttribute("role", "note");
+    badge.setAttribute("aria-label", description);
+    const icon = document.createElement("span");
+    icon.className = "material-symbols-outlined";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = "warning";
+    badge.append(icon, document.createTextNode(label));
+    return badge;
 }
 
 function parseInspectionCSV(text: string): core.InspectionTeam[] {
@@ -905,7 +920,11 @@ export function render(): void {
                     core.child<HTMLElement>(person, ".person-meta").textContent = display(record.school);
                     const studentWarnings = getStudentWarnings(record);
                     const warningContainer = core.child<HTMLElement>(person, ".person-warnings");
-                    const warnings: Array<{ key: keyof typeof studentWarnings; label: string; description: string }> = [
+                    const warnings: Array<{
+                        key: Exclude<keyof typeof studentWarnings, "duplicateTeamCode">;
+                        label: string;
+                        description: string;
+                    }> = [
                         { key: "overage", label: "Overage", description: "Outside the division age range" },
                         { key: "studentProofMissing", label: "Student proof missing", description: "Student proof has not been submitted" },
                         { key: "consentFormMissing", label: "Consent form missing", description: "Consent form has not been submitted" },
@@ -913,19 +932,13 @@ export function render(): void {
                     ];
                     warningContainer.replaceChildren(...warnings
                         .filter(({ key }) => studentWarnings[key])
-                        .map(({ label, description }) => {
-                            const badge = document.createElement("span");
-                            badge.className = "person-warning";
-                            badge.title = description;
-                            badge.setAttribute("role", "note");
-                            badge.setAttribute("aria-label", description);
-                            const icon = document.createElement("span");
-                            icon.className = "material-symbols-outlined";
-                            icon.setAttribute("aria-hidden", "true");
-                            icon.textContent = "warning";
-                            badge.append(icon, document.createTextNode(label));
-                            return badge;
-                        }));
+                        .map(({ label, description }) => createWarningBadge(label, description)),
+                    ...(studentWarnings.duplicateTeamCode
+                        ? [createWarningBadge(
+                            `Duplicated · Team ${studentWarnings.duplicateTeamCode}`,
+                            `Duplicated registration associated with team ${studentWarnings.duplicateTeamCode}`,
+                        )]
+                        : []));
                     warningContainer.hidden = !warningContainer.childElementCount;
                     const studentNote = core.getStudentNote(record);
                     const noteControl = core.child<HTMLButtonElement>(person, "[data-student-note]");
