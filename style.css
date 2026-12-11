@@ -2469,10 +2469,10 @@ mark {
     width: 36px;
     height: 36px;
     padding: 0;
-    border: 1px solid var(--line);
+    border: 1px solid var(--absent-border);
     border-radius: 8px;
-    background: rgba(8, 13, 24, .38);
-    color: var(--muted);
+    background: rgba(200, 61, 75, .2);
+    color: var(--absent);
     cursor: pointer;
 }
 
@@ -2489,8 +2489,9 @@ mark {
 
 .person-remove-button:hover,
 .person-remove-button:focus-visible {
-    border-color: var(--warning-border);
-    color: var(--warning);
+    border-color: var(--absent-bright);
+    background: rgba(200, 61, 75, .38);
+    color: var(--white);
 }
 
 .person-remove-button .material-symbols-outlined {
