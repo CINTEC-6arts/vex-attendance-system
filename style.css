@@ -2459,6 +2459,10 @@ mark {
 }
 
 .person-remove-button {
+    position: absolute;
+    z-index: 2;
+    top: 10px;
+    right: 10px;
     display: inline-grid;
     place-items: center;
     flex: 0 0 36px;
