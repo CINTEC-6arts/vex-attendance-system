@@ -2,12 +2,14 @@ export type StudentSubmissionFields = {
     withinDivisionAgeRange: string;
     submittedStudentProof: string;
     submittedConsentForm: string;
+    image: string;
 };
 
 export type StudentWarnings = {
     overage: boolean;
     studentProofMissing: boolean;
     consentFormMissing: boolean;
+    imageMissing: boolean;
 };
 
 function parseBooleanFlag(value: string | undefined): boolean | null {
@@ -24,5 +26,6 @@ export function getStudentWarnings(fields: StudentSubmissionFields): StudentWarn
         overage: withinDivisionAgeRange === false,
         studentProofMissing: parseBooleanFlag(fields.submittedStudentProof) !== true,
         consentFormMissing: parseBooleanFlag(fields.submittedConsentForm) !== true,
+        imageMissing: !fields.image.trim(),
     };
 }

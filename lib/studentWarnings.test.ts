@@ -6,10 +6,12 @@ test("false flags warn for overage and missing submissions", () => {
         withinDivisionAgeRange: "false",
         submittedStudentProof: "false",
         submittedConsentForm: "false",
+        image: "",
     })).toEqual({
         overage: true,
         studentProofMissing: true,
         consentFormMissing: true,
+        imageMissing: true,
     });
 });
 
@@ -18,10 +20,12 @@ test("true flags produce no warnings", () => {
         withinDivisionAgeRange: "true",
         submittedStudentProof: "true",
         submittedConsentForm: "true",
+        image: "student.png",
     })).toEqual({
         overage: false,
         studentProofMissing: false,
         consentFormMissing: false,
+        imageMissing: false,
     });
 });
 
@@ -30,9 +34,11 @@ test("blank age-range value is unknown, while blank submission fields are missin
         withinDivisionAgeRange: " ",
         submittedStudentProof: "",
         submittedConsentForm: "",
+        image: " ",
     })).toEqual({
         overage: false,
         studentProofMissing: true,
         consentFormMissing: true,
+        imageMissing: true,
     });
 });

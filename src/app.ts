@@ -909,6 +909,7 @@ export function render(): void {
                         { key: "overage", label: "Overage", description: "Outside the division age range" },
                         { key: "studentProofMissing", label: "Student proof missing", description: "Student proof has not been submitted" },
                         { key: "consentFormMissing", label: "Consent form missing", description: "Consent form has not been submitted" },
+                        { key: "imageMissing", label: "Image missing", description: "No student image is available" },
                     ];
                     warningContainer.replaceChildren(...warnings
                         .filter(({ key }) => studentWarnings[key])

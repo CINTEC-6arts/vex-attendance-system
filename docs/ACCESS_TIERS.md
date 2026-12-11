@@ -19,7 +19,7 @@ details, dates of birth, schools, or images. If `permissivePassword` is `null`,
 no inspection-only archive is generated for that event.
 
 The confidential interface shows compact warnings for students marked outside
-their division's age range or missing proof/consent. A blank
+their division's age range, missing proof/consent, or missing an image. A blank
 `withinDivisionAgeRange` value is treated as unknown. Blank school and image
 values are handled without preventing the event from loading.
 
