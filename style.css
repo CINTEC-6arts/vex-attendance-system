@@ -2446,7 +2446,14 @@ mark {
     padding: 16px;
 }
 
-.person-row.removed {
+.person-row.removed .person-image-frame::before {
+    filter: grayscale(1) blur(18px);
+    opacity: .25;
+}
+
+.person-row.removed .person-image,
+.person-row.removed .person-image-placeholder,
+.person-row.removed .person-info {
     filter: grayscale(1);
     opacity: .48;
 }
@@ -2463,12 +2470,13 @@ mark {
     z-index: 2;
     top: 10px;
     right: 10px;
-    display: inline-grid;
-    place-items: center;
-    flex: 0 0 36px;
-    width: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 36px;
     height: 36px;
-    padding: 0;
+    padding: 0 8px;
     border: 1px solid var(--absent-border);
     border-radius: 8px;
     background: rgba(200, 61, 75, .2);
@@ -2477,17 +2485,6 @@ mark {
 }
 
 .person-removed-label {
-    position: absolute;
-    z-index: 2;
-    top: 10px;
-    right: 54px;
-    display: flex;
-    align-items: center;
-    height: 36px;
-    padding: 0 8px;
-    border: 1px solid var(--absent-border);
-    border-radius: 8px;
-    background: rgba(8, 13, 24, .76);
     color: var(--white);
     font-size: 12px;
     font-weight: 650;
@@ -2501,6 +2498,17 @@ mark {
 .person-remove-button:focus-visible {
     border-color: var(--absent-bright);
     background: rgba(200, 61, 75, .38);
+    color: var(--white);
+}
+
+.person-row.removed .person-remove-button {
+    border-color: var(--absent-bright);
+    background: rgba(200, 61, 75, .38);
+    color: var(--absent-bright);
+}
+
+.person-row.removed .person-remove-button:hover,
+.person-row.removed .person-remove-button:focus-visible {
     color: var(--white);
 }
 
