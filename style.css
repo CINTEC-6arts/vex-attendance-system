@@ -2029,7 +2029,7 @@ mark {
     z-index: -1;
     content: "";
     inset: 0;
-    background: var(--team-gradient, var(--surface));
+    background: var(--surface);
     border-radius: inherit;
     clip-path: inset(0 round 16px);
     filter: blur(10px);
@@ -2356,8 +2356,9 @@ mark {
     &::after {
         position: absolute;
         content: "";
-        z-index: -1;
-        background: var(--team-gradient, var(--surface));
+        z-index: -2;
+        background: var(--surface);
+        /* background: var(--team-gradient, var(--surface)); */
         top: -16px;
         left: 0;
         border-radius: 0 0 16px 16px;
