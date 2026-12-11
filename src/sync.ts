@@ -122,7 +122,7 @@ function closeSyncDialog(): void {
 }
 
 function closeLiveSyncDialog(): void {
-    disconnectLiveSync();
+    stopSyncCamera();
     unlockSyncOrientation();
     core.liveSyncDialog.close();
 }
@@ -130,10 +130,12 @@ function closeLiveSyncDialog(): void {
 function closeAttendanceSync(): void {
     closeSyncDialog();
     closeLiveSyncDialog();
+    disconnectLiveSync();
     if (core.syncMethodDialog.open) core.syncMethodDialog.close();
 }
 
 function disconnectLiveSync(): void {
+    stopSyncCamera();
     clientPeer?.close();
     clientPeer = null;
     clientChannel = null;
@@ -932,14 +934,28 @@ async function openQrSync(): Promise<void> {
 
 async function openLiveSync(): Promise<void> {
     core.syncMethodDialog.close();
-    disconnectLiveSync();
-    core.liveSyncCanvas.hidden = true;
-    core.liveSyncVideo.hidden = true;
     core.liveSyncDialog.showModal();
     void lockSyncOrientation();
-    core.liveSyncMessage.textContent = "Choose whether this device is hosting or joining.";
-    core.liveQrPanel.hidden = true;
-    core.liveScannerPanel.hidden = true;
+    if (liveRole === null) {
+        core.liveSyncCanvas.hidden = true;
+        core.liveSyncVideo.hidden = true;
+        core.liveSyncMessage.textContent = "Choose whether this device is hosting or joining.";
+        core.liveQrPanel.hidden = true;
+        core.liveScannerPanel.hidden = true;
+    } else {
+        const isHost = liveRole === LiveSyncRole.HOST;
+        core.liveSyncCanvas.hidden = false;
+        core.liveSyncVideo.hidden = false;
+        core.liveSyncMessage.textContent = core.liveSyncStatus.textContent;
+        core.liveQrPanel.hidden = false;
+        core.liveScannerPanel.hidden = false;
+        core.liveRoleInstructions.hidden = false;
+        core.regenerateLiveQrButton.hidden = !isHost;
+        core.liveRoleTitle.textContent = isHost ? "Host instructions" : "Guest instructions";
+        core.liveRoleHelp.textContent = isHost
+            ? "Connect the guest device to this device's hotspot, then scan this QR code with the guest device."
+            : "Keep this scanner open. After the host offer is scanned, show the answer QR code to the host.";
+    }
     liveScanRunner = null;
     const BarcodeDetectorConstructor = window.BarcodeDetector;
     const detector = BarcodeDetectorConstructor
@@ -973,6 +989,10 @@ async function openLiveSync(): Promise<void> {
         requestAnimationFrame(() => { void scan(); });
     };
     liveScanRunner = () => { void scan(); };
+    if (liveRole !== null) {
+        await startSyncCamera(undefined, core.liveSyncVideo, core.liveCameraSelect, core.liveCameraSelectWrap, true);
+        liveScanRunner();
+    }
 }
 
 core.chooseQrSyncButton.addEventListener("click", () => {

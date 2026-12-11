@@ -23,7 +23,9 @@ need to create a peer connection to a phone before the phone is on the same
 local network or hotspot.
 
 The host can generate a new pairing QR without disconnecting existing guests.
-Use **Disconnect** to close all live connections from the current device.
+Closing the live-sync popup stops camera scanning but keeps live connections
+running. Reopen **WebRTC Live Sync** to resume scanning. Use **Disconnect** to
+close all live connections from the current device.
 
 ## Signalling payloads
 
