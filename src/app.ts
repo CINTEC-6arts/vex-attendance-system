@@ -950,7 +950,7 @@ export function render(): void {
                     const actions = core.child<HTMLElement>(person, ".person-actions");
                     core.child<HTMLElement>(actions, ".status-placeholder").replaceWith(createStatusButtons(record, currentStatus));
                     const removeButton = core.child<HTMLButtonElement>(person, "[data-remove-student]");
-                    core.child<HTMLElement>(actions, ".person-removed-label").hidden = !removed;
+                    core.child<HTMLElement>(person, ".person-removed-label").hidden = !removed;
                     removeButton.dataset.team = record.teamCode;
                     removeButton.dataset.division = record.division;
                     removeButton.dataset.studentName = record.name;

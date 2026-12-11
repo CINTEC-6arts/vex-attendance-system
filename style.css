@@ -2477,8 +2477,18 @@ mark {
 }
 
 .person-removed-label {
-    margin-left: auto;
-    color: var(--muted);
+    position: absolute;
+    z-index: 2;
+    top: 10px;
+    right: 54px;
+    display: flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 8px;
+    border: 1px solid var(--absent-border);
+    border-radius: 8px;
+    background: rgba(8, 13, 24, .76);
+    color: var(--white);
     font-size: 12px;
     font-weight: 650;
 }
