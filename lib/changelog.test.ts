@@ -65,6 +65,24 @@ test("student removals export their old and new active states", () => {
     );
 });
 
+test("synced student restoration exports its source device and status change", () => {
+    const entry = createChangelogEntry("event-1", {
+        changeType: "student-removal",
+        teamCode: "1234A",
+        division: "ES",
+        studentName: "Alex Example",
+        previousStatus: "removed",
+        newStatus: "active",
+        source: "live-sync",
+        deviceId: "device-12345678",
+        deviceName: "Device (device-1)",
+    });
+
+    expect(createChangelogCsv([entry], "Event 1")).toContain(
+        '"student-removal","1234A","ES","Alex Example","removed","active","Device (device-1)","device-12345678","live-sync"',
+    );
+});
+
 test("legacy entries without device identity export with an unknown-device label", () => {
     const entry = createChangelogEntry("event-1", {
         changeType: "inspection",

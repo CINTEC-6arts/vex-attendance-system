@@ -43,5 +43,6 @@ include both team and student notes.
 
 Confidential users can mark students as removed. Removed students remain visible
 for restoration but are excluded from attendance tallies and team-wide status
-changes. Removal state is saved locally, included in confidential QR/live sync,
-and recorded in the changelog.
+changes. Removal state is saved locally and included in confidential QR/live
+sync. Every removal or restoration, whether made locally or received through
+sync, is recorded in the changelog with its source and device identity.
