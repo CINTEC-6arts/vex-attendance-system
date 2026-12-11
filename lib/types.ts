@@ -1,6 +1,7 @@
 export type UnpackedEventData = {
     eventName: string;
     dirName: string;
+    developmentOnly?: boolean;
     confidentialPassword: string | null;
     permissivePassword: string | null;
 };

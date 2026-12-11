@@ -8,7 +8,9 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(SCRIPT_DIR, "..");
 const UNPACKED_DIR = path.join(ROOT_DIR, "vex-attendance-system-data");
 const PACKED_DIR = path.join(ROOT_DIR, "dist", "data");
-const unpackedEventDataList = require(path.join(UNPACKED_DIR, "dataList.json")) as UnpackedEventData[];
+const productionBuild = process.argv.includes("--production");
+const unpackedEventDataList = (require(path.join(UNPACKED_DIR, "dataList.json")) as UnpackedEventData[])
+    .filter((eventData) => !productionBuild || !eventData.developmentOnly);
 
 fs.mkdirSync(PACKED_DIR, { recursive: true });
 

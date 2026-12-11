@@ -6,6 +6,9 @@ for inspection-only access. Set both to distinct, non-empty passwords to
 enable both tiers. A permissive password cannot be configured without a
 confidential password.
 
+Events marked `developmentOnly` in `dataList.json` are included when packing
+data locally, but are omitted by the production `bun run build` command.
+
 The build produces separate encrypted archives for the two tiers. The
 confidential archive contains student/event data and images, but excludes
 dates of birth from the packed `data.csv`. Other source columns, including

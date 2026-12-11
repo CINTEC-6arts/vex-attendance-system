@@ -3,7 +3,7 @@
     "private": true,
     "type": "module",
     "scripts": {
-        "build": "bun run _prebuild && bun build index.html src/argon2Worker.ts --outdir=dist --sourcemap=external --minify",
+        "build": "bun run _clean-dist && bun scripts/pack-data.ts --production && bun build index.html src/argon2Worker.ts --outdir=dist --sourcemap=external --minify",
         "watch": "bun run _prebuild && bun build index.html src/argon2Worker.ts --outdir=dist --sourcemap=external --minify --watch",
         "_prebuild": "bun run _clean-dist && bun run _pack-data",
         "_clean-dist": "bun scripts/clean-dist.ts",
