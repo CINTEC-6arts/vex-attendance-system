@@ -2503,7 +2503,7 @@ mark {
 
 .person-row.removed .person-remove-button {
     border-color: var(--absent-bright);
-    background: rgba(200, 61, 75, .38);
+    background: rgba(200, 61, 75, .7);
     color: var(--white);
 }
 
