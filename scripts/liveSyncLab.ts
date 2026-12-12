@@ -12,6 +12,7 @@ const eventName = "Local WebRTC Sync Lab";
 const confidentialPassword = "lab-confidential-password";
 const permissivePassword = "lab-permissive-password";
 const statusKey = `${eventId}:0001A:ES:Student Alpha`;
+const secondStatusKey = `${eventId}:0001A:ES:Student Beta`;
 const inspectionKey = `${eventId}:0001A:ES`;
 const cameraAndFaultBootstrap = String.raw`(() => {
     const cameras = [];
@@ -405,10 +406,18 @@ async function createPage(
     lab: Lab,
     password: string,
     role: "host" | "guest" = "host",
+    initialAttendance?: { key: string; status: "present" | "absent" },
 ): Promise<{ context: BrowserContext; page: Page }> {
     const browser = role === "guest" && lab.guestBrowser ? lab.guestBrowser : lab.browser;
     const context = await browser.newContext({ viewport: lab.guestBrowser ? null : undefined });
     await context.addInitScript({ content: cameraAndFaultBootstrap });
+    if (initialAttendance) {
+        await context.addInitScript(({ key, status }) => {
+            const attendance = JSON.parse(localStorage.getItem("attendance-status") || "{}");
+            attendance[key] = status;
+            localStorage.setItem("attendance-status", JSON.stringify(attendance));
+        }, initialAttendance);
+    }
     await context.route("https://**/*", (route) => {
         const hostname = new URL(route.request().url()).hostname;
         if (lab.guestBrowser
@@ -605,12 +614,18 @@ async function saveTeamNote(page: Page, note: string): Promise<void> {
     await page.locator('#note-form button[type="submit"]').click();
 }
 
-async function clickAttendanceStatus(page: Page): Promise<void> {
+async function clickAttendanceStatus(
+    page: Page,
+    status: "present" | "absent" = "present",
+    studentName: string = "Student Alpha",
+): Promise<void> {
     const group = page.locator('.team-group[data-team-key="0001A|ES"]');
     if (await group.evaluate((element) => element.classList.contains("collapsed"))) {
         await group.locator(".team-heading").click();
     }
-    await page.locator('.person-row[data-person-name="Student Alpha"] [data-status="present"]').click();
+    await page.locator(
+        `.person-row[data-person-name="${studentName}"] [data-status="${status}"]`,
+    ).click();
 }
 
 async function clickInspectionStatus(page: Page): Promise<void> {
@@ -820,7 +835,7 @@ async function main(): Promise<void> {
             }
         }, failures, selection);
 
-        await runScenario("confidential sync, popup close, and full-snapshot recovery after one dropped update", async () => {
+        await runScenario("confidential sync, popup close, and heartbeat recovery after one dropped snapshot", async () => {
             const host = await createPage(lab!, confidentialPassword);
             const guest = await createPage(lab!, confidentialPassword);
             try {
@@ -831,17 +846,14 @@ async function main(): Promise<void> {
                 await host.page.evaluate(() => window.__liveSyncLab.dropNext("vex-sync:"));
                 await clickAttendanceStatus(host.page);
                 await waitForStorageEntry(host.page, "attendance-status", statusKey, "present");
-                await new Promise((resolve) => setTimeout(resolve, 300));
-                assert.equal((await readStorage(guest.page, "attendance-status"))[statusKey], undefined);
+                await host.page.waitForFunction(
+                    () => window.__liveSyncLab.dropped().some((message) => message.startsWith("vex-sync:")),
+                    undefined,
+                    { timeout: 5000 },
+                );
+                await waitForStorageEntry(guest.page, "attendance-status", statusKey, "present");
 
                 await clickInspectionStatus(host.page);
-                try {
-                    await waitForStorageEntry(guest.page, "attendance-status", statusKey, "present");
-                } catch (error) {
-                    const hostMessages = await host.page.evaluate(() => window.__liveSyncLab.sent());
-                    const guestStatus = await guest.page.locator("#live-sync-status").textContent();
-                    throw new Error(`${String(error)}; host messages=${JSON.stringify(hostMessages)}; guest status=${guestStatus}`);
-                }
                 await waitForStorageEntry(guest.page, "inspection-status", inspectionKey, "inspected");
                 await saveTeamNote(host.page, "Shared team note");
                 await guest.page.waitForFunction(
@@ -855,6 +867,95 @@ async function main(): Promise<void> {
                     { timeout: 10000 },
                 );
                 assert.deepEqual(await host.page.evaluate(() => window.__liveSyncLab.dropped().length), 1);
+            } finally {
+                await host.context.close();
+                await guest.context.close();
+            }
+        }, failures, selection);
+
+        await runScenario("concurrent hub and guest edits merge without losing either status", async () => {
+            const host = await createPage(lab!, confidentialPassword);
+            const guest = await createPage(lab!, confidentialPassword);
+            try {
+                await pair(host.page, guest.page);
+                await closeSyncDialogs(host.page);
+                await closeSyncDialogs(guest.page);
+
+                const previousSnapshots = await host.page.evaluate(
+                    () => window.__liveSyncLab.sent().filter((message) => message.startsWith("vex-sync:")).length,
+                );
+                await host.page.evaluate(() => window.__liveSyncLab.delayNext("vex-sync:", 500));
+                await clickAttendanceStatus(host.page);
+                await host.page.waitForFunction(
+                    (previous) => window.__liveSyncLab.sent()
+                        .filter((message) => message.startsWith("vex-sync:")).length > previous,
+                    previousSnapshots,
+                    { timeout: 5000 },
+                );
+                await clickAttendanceStatus(guest.page, "present", "Student Beta");
+                await new Promise((resolve) => setTimeout(resolve, 650));
+
+                await waitForStorageEntry(host.page, "attendance-status", statusKey, "present");
+                await waitForStorageEntry(host.page, "attendance-status", secondStatusKey, "present");
+                await waitForStorageEntry(guest.page, "attendance-status", statusKey, "present");
+                await waitForStorageEntry(guest.page, "attendance-status", secondStatusKey, "present");
+            } finally {
+                await host.context.close();
+                await guest.context.close();
+            }
+        }, failures, selection);
+
+        await runScenario("concurrent edits to one status converge by revision and device ID", async () => {
+            const host = await createPage(lab!, confidentialPassword);
+            const guest = await createPage(lab!, confidentialPassword);
+            try {
+                await pair(host.page, guest.page);
+                await closeSyncDialogs(host.page);
+                await closeSyncDialogs(guest.page);
+
+                const [hostDeviceId, guestDeviceId] = await Promise.all([
+                    host.page.evaluate(() => localStorage.getItem("attendance-device-id")),
+                    guest.page.evaluate(() => localStorage.getItem("attendance-device-id")),
+                ]);
+                assert.ok(hostDeviceId && guestDeviceId && hostDeviceId !== guestDeviceId);
+                const expectedStatus = hostDeviceId > guestDeviceId ? "present" : "absent";
+                const previousSnapshotCounts = await Promise.all([
+                    host.page.evaluate(
+                        () => window.__liveSyncLab.sent()
+                            .filter((message) => message.startsWith("vex-sync:")).length,
+                    ),
+                    guest.page.evaluate(
+                        () => window.__liveSyncLab.sent()
+                            .filter((message) => message.startsWith("vex-sync:")).length,
+                    ),
+                ]);
+                await Promise.all([
+                    host.page.evaluate(() => window.__liveSyncLab.delayNext("vex-sync:", 500)),
+                    guest.page.evaluate(() => window.__liveSyncLab.delayNext("vex-sync:", 500)),
+                ]);
+                await clickAttendanceStatus(host.page, "present");
+                await clickAttendanceStatus(guest.page, "absent");
+                await Promise.all([
+                    host.page.waitForFunction(
+                        (previous) => window.__liveSyncLab.sent()
+                            .filter((message) => message.startsWith("vex-sync:")).length > previous,
+                        previousSnapshotCounts[0],
+                        { timeout: 5000 },
+                    ),
+                    guest.page.waitForFunction(
+                        (previous) => window.__liveSyncLab.sent()
+                            .filter((message) => message.startsWith("vex-sync:")).length > previous,
+                        previousSnapshotCounts[1],
+                        { timeout: 5000 },
+                    ),
+                ]);
+
+                await Promise.all([
+                    waitForStorageEntry(host.page, "attendance-status", statusKey, expectedStatus),
+                    waitForStorageEntry(guest.page, "attendance-status", statusKey, expectedStatus),
+                ]);
+                assert.equal((await readStorage(host.page, "attendance-status"))[statusKey], expectedStatus);
+                assert.equal((await readStorage(guest.page, "attendance-status"))[statusKey], expectedStatus);
             } finally {
                 await host.context.close();
                 await guest.context.close();
@@ -894,17 +995,83 @@ async function main(): Promise<void> {
         await runScenario("hub accepts a second guest and broadcasts changes to both clients", async () => {
             const host = await createPage(lab!, confidentialPassword);
             const firstGuest = await createPage(lab!, confidentialPassword);
-            const secondGuest = await createPage(lab!, confidentialPassword);
+            const secondGuest = await createPage(lab!, confidentialPassword, "host", {
+                key: statusKey,
+                status: "absent",
+            });
             try {
                 const firstOffer = await pair(host.page, firstGuest.page);
                 await waitForQrChange(host.page, firstOffer);
-                await pair(host.page, secondGuest.page, false, false, true);
+                await Promise.all([
+                    host.page.evaluate(() => document.querySelector<HTMLDialogElement>(
+                        "#live-sync-success-dialog",
+                    )?.close()),
+                    firstGuest.page.evaluate(() => document.querySelector<HTMLDialogElement>(
+                        "#live-sync-success-dialog",
+                    )?.close()),
+                ]);
+                await closeSyncDialogs(firstGuest.page);
+
+                const previousChallenges = await host.page.evaluate(
+                    () => window.__liveSyncLab.sent()
+                        .filter((message) => message.startsWith("vex-auth-challenge:")).length,
+                );
+                await host.page.evaluate(() =>
+                    window.__liveSyncLab.delayNext("vex-auth-challenge:", 1500)
+                );
+                const secondPair = pair(host.page, secondGuest.page, false, false, true)
+                    .then(() => null, (error: unknown) => error);
+                try {
+                    await host.page.waitForFunction(
+                        (previous) => window.__liveSyncLab.sent()
+                            .filter((message) => message.startsWith("vex-auth-challenge:")).length > previous,
+                        previousChallenges,
+                        { timeout: 20000 },
+                    );
+                } catch (error) {
+                    const hostStatus = await host.page.locator("#live-sync-status").textContent();
+                    throw new Error(`Second guest did not reach the delayed authentication challenge (${hostStatus}); ${String(error)}`);
+                }
+                await clickAttendanceStatus(firstGuest.page);
+                await waitForStorageEntry(host.page, "attendance-status", statusKey, "present");
+                const pairError = await secondPair;
+                if (pairError) throw pairError;
+
+                await closeSyncDialogs(host.page);
+                await closeSyncDialogs(firstGuest.page);
+                await closeSyncDialogs(secondGuest.page);
+                try {
+                    await host.page.waitForFunction(
+                        () => {
+                            const dialog = document.querySelector<HTMLDialogElement>("#sync-review-dialog");
+                            return Boolean(dialog?.open
+                                && dialog.querySelector(".sync-review-person")?.textContent === "Student Alpha");
+                        },
+                        undefined,
+                        { timeout: 10000 },
+                    );
+                } catch (error) {
+                    const diagnostics = await Promise.all([
+                        host.page.evaluate(() => ({
+                            status: document.querySelector("#live-sync-status")?.textContent,
+                            dialog: document.querySelector<HTMLDialogElement>("#sync-review-dialog")?.open,
+                            summary: document.querySelector("#sync-review-summary")?.textContent,
+                            attendance: localStorage.getItem("attendance-status"),
+                            sent: window.__liveSyncLab.sent(),
+                        })),
+                        secondGuest.page.evaluate(() => ({
+                            status: document.querySelector("#live-sync-status")?.textContent,
+                            attendance: localStorage.getItem("attendance-status"),
+                            sent: window.__liveSyncLab.sent(),
+                        })),
+                    ]);
+                    throw new Error(`The second guest's initial conflict was not reviewed: ${JSON.stringify(diagnostics)}; ${String(error)}`);
+                }
+                await host.page.locator("#close-sync-review").click();
                 await closeSyncDialogs(host.page);
                 await closeSyncDialogs(firstGuest.page);
                 await closeSyncDialogs(secondGuest.page);
 
-                await clickAttendanceStatus(firstGuest.page);
-                await waitForStorageEntry(host.page, "attendance-status", statusKey, "present");
                 await waitForStorageEntry(secondGuest.page, "attendance-status", statusKey, "present");
                 assert.equal(await host.page.locator("#live-sync-device-count").textContent(), "3");
             } finally {

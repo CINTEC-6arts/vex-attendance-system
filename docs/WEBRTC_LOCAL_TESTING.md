@@ -17,10 +17,14 @@ The runner builds a temporary copy of the app and runs end-to-end checks for:
 
 - confidential guest proof and attendance/inspection/note syncing;
 - popup closing while connections remain active;
-- recovery when one complete sync message is deliberately dropped;
+- recovery when one complete sync message is deliberately dropped, without a
+  later user update;
+- concurrent updates to different students and conflicting updates to one
+  student, including deterministic convergence;
 - permissive guest payload restrictions;
 - rejection of a modified confidential proof;
-- a hub pairing with a second guest and broadcasting changes to both;
+- a hub pairing with a second guest, preserving that peer's initial conflict
+  handling while an existing guest updates;
 - heartbeat and probe timeouts closing a non-responsive guest.
 
 Use `bun run test:sync -- --scenario=permissive` to run a matching scenario by
