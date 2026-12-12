@@ -696,8 +696,8 @@ async function runInteractive(lab: Lab & { close(): Promise<void> }, guestPermis
     }, 250);
     try {
         await Promise.all([
-            host.page.waitForEvent("close"),
-            guest.page.waitForEvent("close"),
+            host.page.waitForEvent("close", { timeout: 0 }),
+            guest.page.waitForEvent("close", { timeout: 0 }),
         ]);
     } finally {
         clearInterval(relayTimer);
