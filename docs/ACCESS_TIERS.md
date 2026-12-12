@@ -40,12 +40,14 @@ older local changelog entries without device identity are labelled
 `Unknown device` in exports.
 
 Team notes are available in both access tiers, while student notes are
-confidential-only. Confidential QR and live sync carry both kinds of notes.
-Inspection statuses sync in QR snapshots in both access tiers and in
-confidential live sync. Permissive QR sync carries inspection statuses and team
-notes only and rejects confidential snapshots, so it cannot expose student
-notes or attendance statuses. Attendance exports include both team and student
-notes.
+confidential-only. Confidential QR sync and confidential live-sync peers carry
+both kinds of notes.
+Inspection statuses sync in QR snapshots in both access tiers and in live sync
+between a confidential hub and either access tier. A permissive live client
+receives inspection statuses and team notes only; attendance statuses, removed
+students, and student notes are excluded. Permissive QR sync has the same
+limited data scope and rejects confidential snapshots. Attendance exports
+include both team and student notes.
 
 Confidential users can mark students as removed. Removed students remain visible
 for restoration but are excluded from attendance tallies and team-wide status

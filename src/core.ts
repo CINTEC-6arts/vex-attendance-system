@@ -92,6 +92,7 @@ export type LiveOfferPayload = {
     v: 1;
     e: string;
     h: string;
+    ih?: string;
     session: string;
     sdp: RTCSessionDescriptionInit;
 };
@@ -100,6 +101,7 @@ export type LiveAnswerPayload = {
     v: 1;
     e: string;
     h: string;
+    m?: AccessLevel;
     session: string;
     sdp: RTCSessionDescriptionInit;
 };
@@ -479,7 +481,7 @@ export function saveTeamNote(teamCode: string, division: Division, note: string)
     appendNoteChangelog("team-note", teamCode, division, "", previousNote, note, "manual");
     localStorage.setItem("team-notes", JSON.stringify(state.teamNotes));
     saveChangelog();
-    if (state.accessLevel === "confidential") void broadcastLiveSnapshotCallback();
+    if (state.accessLevel) void broadcastLiveSnapshotCallback();
 }
 export function getStudentNote(record: RecordEntry): string {
     if (state.accessLevel !== "confidential") return "";
@@ -535,7 +537,7 @@ export function mergeEventNotes(
         sourceDevice,
     );
     if (teamChangelogChanged || studentChangelogChanged) saveChangelog();
-    if ((teamNotesChanged || studentNotesChanged) && state.accessLevel === "confidential"
+    if ((teamNotesChanged || studentNotesChanged) && state.accessLevel
         && !syncRuntime.liveApplyingSnapshot) {
         void broadcastLiveSnapshotCallback();
     }
@@ -569,7 +571,7 @@ export function resetEventNotes(): void {
     localStorage.setItem("team-notes", JSON.stringify(state.teamNotes));
     localStorage.setItem("student-notes", JSON.stringify(state.studentNotes));
     if (changelogChanged) saveChangelog();
-    if (state.accessLevel === "confidential") void broadcastLiveSnapshotCallback();
+    if (state.accessLevel) void broadcastLiveSnapshotCallback();
 }
 export function isTeamInspected(teamCode: string, division: Division): boolean {
     return state.inspection[inspectionKey(teamCode, division)] === InspectionStatus.INSPECTED;
@@ -580,7 +582,7 @@ export function getTeamInspectionStatus(teamCode: string, division: Division): I
 export function saveInspection(): void {
     localStorage.setItem("inspection-status", JSON.stringify(state.inspection));
     saveChangelog();
-    if (state.accessLevel === "confidential" && !syncRuntime.liveApplyingSnapshot) {
+    if (state.accessLevel && !syncRuntime.liveApplyingSnapshot) {
         void broadcastLiveSnapshotCallback();
     }
 }

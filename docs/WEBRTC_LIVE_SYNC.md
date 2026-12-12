@@ -8,15 +8,17 @@ The existing QR snapshot format remains the fallback.
 
 ## Pairing
 
-1. Open **Sync attendance** and choose **WebRTC Live Sync** on every device.
+1. Open **Sync attendance and notes** or **Sync inspection statuses and team
+   notes**, then choose **WebRTC Live Sync** on every device.
 2. On the host, connect guest devices to the host device's hotspot and press
-   **Host**.
+   **Host**. The host must use confidential access.
 3. The host shows its QR code and scanner side by side. A guest device points
    its camera at the host QR code.
 4. The host QR contains an offer and a session identifier.
 5. The guest presses **Guest**, scans the host QR, and then displays an answer
    QR.
-6. The host scans the answer QR.
+6. The host scans the answer QR. A guest may use confidential or permissive
+   access.
 
 Repeat the pairing sequence once for each joining device. The host does not
 need to create a peer connection to a phone before the phone is on the same
@@ -39,6 +41,7 @@ Offer:
   "v": 1,
   "e": "event-id",
   "h": "data.csv fingerprint",
+  "ih": "inspection data fingerprint",
   "session": "random-session-id",
   "sdp": {}
 }
@@ -51,7 +54,8 @@ Answer:
   "t": "webrtc-answer",
   "v": 1,
   "e": "event-id",
-  "h": "data.csv fingerprint",
+  "h": "fingerprint for the guest's access tier",
+  "m": "confidential or permissive",
   "session": "random-session-id",
   "sdp": {}
 }
@@ -65,6 +69,10 @@ The QR payload prefixes identify each message:
 SDP candidates are included after ICE gathering completes, so no STUN or
 TURN service is required on a private hotspot or LAN.
 
+The host offer includes both the full-data fingerprint (`h`) and the
+inspection-only fingerprint (`ih`). The guest answer identifies its access
+tier; permissive guests use the inspection-only fingerprint.
+
 ## Attendance messages
 
 Connected data channels use the existing packed `SyncPayload` format, prefixed
@@ -74,12 +82,19 @@ with `vex-sync:`:
 vex-sync:<existing JSON snapshot>
 ```
 
-Local attendance changes are queued and sent as complete snapshots. Snapshots
-use the existing event ID and `data.csv` hash validation. Incoming live
-snapshots pass through the existing conflict-review flow.
+Attendance, inspection, and team-note changes are queued and sent as complete
+snapshots. Snapshots use the existing event ID and the fingerprint for the
+recipient's access tier. Incoming live snapshots pass through the existing
+conflict-review flow.
 
 The host currently receives client snapshots and broadcasts its local snapshot
 to open peer channels. A client does not directly broadcast to other clients.
+Confidential guests receive the full snapshot. Permissive guests receive a
+projected snapshot containing inspection statuses and team notes only; it
+excludes attendance statuses, removed-student state, and student notes. A
+confidential guest that switches to permissive access remains connected and
+notifies the host to limit subsequent snapshots. Switching back to confidential
+access requires disconnecting and joining again.
 
 ## Keep-alive
 
