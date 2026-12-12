@@ -10,7 +10,7 @@ const root = path.resolve(import.meta.dir, "..");
 const eventId = "live-sync-lab";
 const eventName = "Local WebRTC Sync Lab";
 const confidentialPassword = "lab-confidential-password";
-const permissivePassword = "lab-inspection-password";
+const permissivePassword = "lab-permissive-password";
 const statusKey = `${eventId}:0001A:ES:Student Alpha`;
 const inspectionKey = `${eventId}:0001A:ES`;
 const cameraAndFaultBootstrap = String.raw`(() => {
@@ -404,7 +404,14 @@ async function createPage(
     const browser = role === "guest" && lab.guestBrowser ? lab.guestBrowser : lab.browser;
     const context = await browser.newContext({ viewport: lab.guestBrowser ? null : undefined });
     await context.addInitScript({ content: cameraAndFaultBootstrap });
-    await context.route("https://**/*", (route) => route.abort());
+    await context.route("https://**/*", (route) => {
+        const hostname = new URL(route.request().url()).hostname;
+        if (lab.guestBrowser
+            && (hostname === "fonts.googleapis.com" || hostname === "fonts.gstatic.com")) {
+            return route.continue();
+        }
+        return route.abort();
+    });
     const page = await context.newPage();
     await page.goto(lab.baseUrl);
     await page.locator("#event-filter").selectOption(eventId);

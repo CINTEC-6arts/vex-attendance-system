@@ -37,6 +37,8 @@ access. Click **Host** in HUB and **Guest** in GUEST. The test runner relays
 their QR canvases between virtual cameras; the app's normal scanner, WebRTC
 connection, and live-sync code remain in use. The relay pauses when both sides
 connect. Close both windows to stop the runner and remove its temporary data.
+Only Google's font hosts are allowed external requests in this mode so Material
+icons can load; automated tests continue to block all external requests.
 
 To start the guest in permissive mode:
 
