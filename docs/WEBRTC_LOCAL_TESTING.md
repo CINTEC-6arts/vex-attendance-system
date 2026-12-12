@@ -33,12 +33,19 @@ bun run sync:lab
 ```
 
 The HUB and GUEST windows each load the same synthetic event with confidential
-access. Click **Host** in HUB and **Guest** in GUEST. The test runner relays
-their QR canvases between virtual cameras; the app's normal scanner, WebRTC
-connection, and live-sync code remain in use. The relay pauses when both sides
-connect. Close both windows to stop the runner and remove its temporary data.
-Only Google's font hosts are allowed external requests in this mode so Material
-icons can load; automated tests continue to block all external requests.
+access. By default, the runner starts **Host** in HUB and **Guest** in GUEST,
+then relays their QR canvases between virtual cameras. Wait for both panels to
+show that they are connected. The app's normal scanner, WebRTC connection, and
+live-sync code remain in use. The relay pauses when both sides connect. Close
+both windows to stop the runner and remove its temporary data. Only Google's
+font hosts are allowed external requests in this mode so Material icons can
+load; automated tests continue to block all external requests.
+
+To start the pairing flow manually instead:
+
+```powershell
+bun run sync:lab -- --manual-pair
+```
 
 To start the guest in permissive mode:
 
@@ -54,9 +61,9 @@ guest answer have been relayed, and displays relay errors. The regular app UI
 remains available for changing attendance, inspection statuses, and notes.
 Click **Disconnect** in the app and resume the QR relay to pair again.
 
-To corrupt the proof before pairing, pause QR relay in HUB, start Host and
-Guest, choose **Confidential proof** in GUEST's panel and click **Corrupt next
-proof**, then resume QR relay in HUB.
+To corrupt the proof before pairing, use `--manual-pair`, pause QR relay in
+HUB, start Host and Guest, choose **Confidential proof** in GUEST's panel and
+click **Corrupt next proof**, then resume QR relay in HUB.
 
 The automated build uses the same deterministic virtual camera and fault
 controls but runs headlessly. If Playwright cannot find its Chromium build,

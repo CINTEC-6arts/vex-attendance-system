@@ -639,6 +639,11 @@ type QrRelayState = {
     lastGuestQr: string;
 };
 
+async function installLocalSyncPanels(host: Page, guest: Page): Promise<void> {
+    await host.evaluate(() => window.__liveSyncLab.installPanel("HUB", true));
+    await guest.evaluate(() => window.__liveSyncLab.installPanel("GUEST", false));
+}
+
 async function relayLocalQrOnce(
     host: Page,
     guest: Page,
@@ -695,12 +700,15 @@ async function relayLocalQrOnce(
     return false;
 }
 
-async function pairThroughLocalQrRelay(host: Page, guest: Page): Promise<void> {
+async function prepareLocalQrPair(host: Page, guest: Page): Promise<QrRelayState> {
     await openLiveSync(host, "host");
     await openLiveSync(guest, "guest");
-    await host.evaluate(() => window.__liveSyncLab.installPanel("HUB", true));
-    await guest.evaluate(() => window.__liveSyncLab.installPanel("GUEST", false));
-    const state: QrRelayState = { lastHostQr: "", lastGuestQr: "" };
+    await installLocalSyncPanels(host, guest);
+    return { lastHostQr: "", lastGuestQr: "" };
+}
+
+async function pairThroughLocalQrRelay(host: Page, guest: Page): Promise<void> {
+    const state = await prepareLocalQrPair(host, guest);
     const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
         if (await relayLocalQrOnce(host, guest, state)) return;
@@ -721,7 +729,11 @@ async function pairThroughLocalQrRelay(host: Page, guest: Page): Promise<void> {
     throw new Error(`Local QR relay did not connect both peers: ${JSON.stringify(diagnostics)}`);
 }
 
-async function runInteractive(lab: Lab & { close(): Promise<void> }, guestPermissive: boolean): Promise<void> {
+async function runInteractive(
+    lab: Lab & { close(): Promise<void> },
+    guestPermissive: boolean,
+    manualPair: boolean,
+): Promise<void> {
     if (!lab.guestBrowser) throw new Error("Interactive mode requires two browser instances.");
     const host = await createPage(lab, confidentialPassword, "host");
     const guest = await createPage(
@@ -729,16 +741,22 @@ async function runInteractive(lab: Lab & { close(): Promise<void> }, guestPermis
         guestPermissive ? permissivePassword : confidentialPassword,
         "guest",
     );
-    await host.page.evaluate(() => window.__liveSyncLab.installPanel("HUB", true));
-    await guest.page.evaluate(() => window.__liveSyncLab.installPanel("GUEST", false));
-    console.log("Two local browser windows are ready. Click Host in the HUB window and Guest in the GUEST window.");
+    let state: QrRelayState;
+    if (manualPair) {
+        await installLocalSyncPanels(host.page, guest.page);
+        state = { lastHostQr: "", lastGuestQr: "" };
+    } else {
+        state = await prepareLocalQrPair(host.page, guest.page);
+    }
+    console.log(manualPair
+        ? "The HUB and GUEST windows are ready. Start Host and Guest manually."
+        : "The HUB and GUEST windows are pairing automatically.");
     console.log("The QR relay runs locally; no camera, network signalling service, or second device is used.");
     console.log(guestPermissive
         ? "The guest loaded with permissive access."
         : "Both instances loaded with confidential access.");
-    console.log("Use the Local Sync Lab panels to relay QR codes or inject outgoing message faults.");
+    console.log("Wait for both panels to show Connected; use the controls to inject faults or disconnect.");
 
-    const state: QrRelayState = { lastHostQr: "", lastGuestQr: "" };
     let relayInProgress = false;
     const relayTimer = setInterval(async () => {
         if (relayInProgress) return;
@@ -777,15 +795,16 @@ async function main(): Promise<void> {
     const args = new Set(Bun.argv.slice(2));
     const interactive = args.has("--interactive");
     const guestPermissive = args.has("--guest-permissive");
+    const manualPair = args.has("--manual-pair");
     const selection = Bun.argv.find((arg) => arg.startsWith("--scenario="))?.slice("--scenario=".length);
     try {
         lab = await startLab(outputDir, interactive);
         if (interactive) {
-            await runInteractive(lab, guestPermissive);
+            await runInteractive(lab, guestPermissive, manualPair);
             return;
         }
 
-        await runScenario("local QR relay pairs hub and guest through the manual Host/Guest flow", async () => {
+        await runScenario("local QR relay automatically starts Host and Guest and connects peers", async () => {
             const host = await createPage(lab!, confidentialPassword);
             const guest = await createPage(lab!, confidentialPassword);
             try {
