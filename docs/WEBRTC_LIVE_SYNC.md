@@ -81,6 +81,14 @@ snapshots pass through the existing conflict-review flow.
 The host currently receives client snapshots and broadcasts its local snapshot
 to open peer channels. A client does not directly broadcast to other clients.
 
+## Keep-alive
+
+Each guest sends a small heartbeat every 30 seconds. If the hub receives no
+heartbeat or response for 60 seconds, it probes that guest and retries once
+after 15 seconds. If neither probe receives a response within its 15-second
+window, the hub closes only that guest's connection. Since the hub checks every
+5 seconds, a silent peer is removed about 90-95 seconds after its last response.
+
 ## Offline behaviour
 
 An active hotspot or LAN route is still required for WebRTC traffic. If the

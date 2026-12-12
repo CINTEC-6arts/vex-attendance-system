@@ -18,11 +18,22 @@ enum LiveSyncRole {
 let liveRole: LiveSyncRole | null = null;
 let liveInitialSnapshotPending = false;
 let guestAwaitingConflictResolution = false;
-let liveKeepAliveTimer: number | null = null;
+let liveClientHeartbeatTimer: number | null = null;
+let liveHostKeepAliveTimer: number | null = null;
+const liveKeepAliveIntervalMs = 30_000;
+const liveKeepAliveTimeoutMs = 60_000;
+const liveKeepAliveCheckIntervalMs = 5_000;
+const liveKeepAliveProbeTimeoutMs = 15_000;
+type HostKeepAliveState = {
+    lastReceivedAt: number;
+    probeAttempts: number;
+    probeTimer: number | null;
+};
 let clientPeer: RTCPeerConnection | null = null;
 let clientChannel: RTCDataChannel | null = null;
 const hostPeers = new Map<string, RTCPeerConnection>();
 const hostChannels = new Map<string, RTCDataChannel>();
+const hostKeepAliveStates = new Map<string, HostKeepAliveState>();
 const acceptedHostAnswers = new Set<string>();
 const discrepancies = new Map<string, { name: string; local: core.AttendanceStatus; incoming: core.AttendanceStatus }>();
 const pendingSyncChoices = new Map<string, {
@@ -208,6 +219,11 @@ function closeAttendanceSync(): void {
 
 function disconnectLiveSync(): void {
     stopSyncCamera();
+    stopLiveKeepAlive();
+    hostKeepAliveStates.forEach((state) => {
+        if (state.probeTimer !== null) window.clearTimeout(state.probeTimer);
+    });
+    hostKeepAliveStates.clear();
     clientPeer?.close();
     clientPeer = null;
     clientChannel = null;
@@ -347,6 +363,10 @@ async function refreshSyncQr(): Promise<void> {
 
 const liveSnapshotPrefix = "vex-sync:";
 const liveKeepAlivePrefix = "vex-live:";
+const liveHeartbeatMessage = `${liveKeepAlivePrefix}heartbeat`;
+const liveProbeMessage = `${liveKeepAlivePrefix}probe`;
+const livePongMessage = `${liveKeepAlivePrefix}pong`;
+const legacyLivePingMessage = `${liveKeepAlivePrefix}ping`;
 const liveDeviceCountPrefix = "vex-devices:";
 const liveOfferPrefix = "vex-offer:";
 const liveAnswerPrefix = "vex-answer:";
@@ -445,36 +465,92 @@ function setLiveSyncIndicator(active: boolean, detail: string, deviceCount: numb
     core.liveSyncDeviceCount.textContent = String(deviceCount);
 }
 
+function getOpenHostChannelCount(): number {
+    return [...hostChannels.values()].filter((channel) => channel.readyState === "open").length;
+}
+
 function broadcastLiveDeviceCount(): void {
     if (liveRole !== LiveSyncRole.HOST) return;
-    if (!hostChannels.size) {
+    const connectedClientCount = getOpenHostChannelCount();
+    if (!connectedClientCount) {
         setLiveSyncIndicator(false, "Live sync inactive");
         return;
     }
-    const count = hostChannels.size + 1;
+    const count = connectedClientCount + 1;
     setLiveSyncIndicator(true, `${count} devices connected`, count);
     hostChannels.forEach((channel) => {
         if (channel.readyState === "open") channel.send(liveDeviceCountPrefix + count);
     });
 }
 
-function startLiveKeepAlive(): void {
-    if (liveKeepAliveTimer !== null) window.clearInterval(liveKeepAliveTimer);
-    liveKeepAliveTimer = window.setInterval(() => {
-        if (liveRole === LiveSyncRole.HOST) {
-            hostChannels.forEach((channel) => {
-                if (channel.readyState === "open") channel.send(liveKeepAlivePrefix + "ping");
-            });
-        } else if (clientChannel?.readyState === "open") {
-            clientChannel.send(liveKeepAlivePrefix + "ping");
+function clearHostKeepAliveState(session: string): void {
+    const state = hostKeepAliveStates.get(session);
+    if (!state) return;
+    if (state.probeTimer !== null) window.clearTimeout(state.probeTimer);
+    hostKeepAliveStates.delete(session);
+}
+
+function recordHostKeepAlive(session: string): void {
+    const state = hostKeepAliveStates.get(session);
+    if (!state) return;
+    state.lastReceivedAt = Date.now();
+    state.probeAttempts = 0;
+    if (state.probeTimer !== null) window.clearTimeout(state.probeTimer);
+    state.probeTimer = null;
+}
+
+function sendHostKeepAliveProbe(session: string, state: HostKeepAliveState): void {
+    const channel = hostChannels.get(session);
+    if (!channel || channel.readyState !== "open") {
+        clearHostKeepAliveState(session);
+        return;
+    }
+    state.probeAttempts += 1;
+    channel.send(liveProbeMessage);
+    state.probeTimer = window.setTimeout(() => {
+        state.probeTimer = null;
+        if (channel.readyState !== "open") {
+            clearHostKeepAliveState(session);
+            return;
         }
-    }, 60000);
+        if (state.probeAttempts < 2) {
+            sendHostKeepAliveProbe(session, state);
+            return;
+        }
+        clearHostKeepAliveState(session);
+        hostPeers.get(session)?.close();
+        channel.close();
+    }, liveKeepAliveProbeTimeoutMs);
+}
+
+function startLiveKeepAlive(): void {
+    if (liveRole === LiveSyncRole.HOST) {
+        if (liveHostKeepAliveTimer !== null) return;
+        liveHostKeepAliveTimer = window.setInterval(() => {
+            const now = Date.now();
+            hostKeepAliveStates.forEach((state, session) => {
+                if (state.probeTimer !== null || now - state.lastReceivedAt < liveKeepAliveTimeoutMs) return;
+                sendHostKeepAliveProbe(session, state);
+            });
+        }, liveKeepAliveCheckIntervalMs);
+    } else {
+        if (liveClientHeartbeatTimer !== null) return;
+        liveClientHeartbeatTimer = window.setInterval(() => {
+            if (clientChannel?.readyState !== "open") return;
+            clientChannel.send(liveHeartbeatMessage);
+        }, liveKeepAliveIntervalMs);
+    }
 }
 
 function stopLiveKeepAlive(): void {
-    if (liveKeepAliveTimer === null) return;
-    window.clearInterval(liveKeepAliveTimer);
-    liveKeepAliveTimer = null;
+    if (liveClientHeartbeatTimer !== null) {
+        window.clearInterval(liveClientHeartbeatTimer);
+        liveClientHeartbeatTimer = null;
+    }
+    if (liveHostKeepAliveTimer !== null) {
+        window.clearInterval(liveHostKeepAliveTimer);
+        liveHostKeepAliveTimer = null;
+    }
 }
 
 async function waitForIceGathering(peer: RTCPeerConnection): Promise<void> {
@@ -496,13 +572,26 @@ function getLivePeerRole(peer: RTCPeerConnection): void {
         if (peer.connectionState === "connected") {
             const message = liveRole === LiveSyncRole.HOST ? "Live host connected" : "Connected to live host";
             setLiveSyncStatus(message, true);
-            setLiveSyncIndicator(true, message, liveRole === LiveSyncRole.HOST ? hostChannels.size + 1 : 1);
+            setLiveSyncIndicator(
+                true,
+                message,
+                liveRole === LiveSyncRole.HOST ? getOpenHostChannelCount() + 1 : 1,
+            );
             showLiveSyncSuccess(message);
             startLiveKeepAlive();
         } else if (peer.connectionState === "disconnected" || peer.connectionState === "failed") {
-            setLiveSyncStatus("Live sync disconnected");
-            setLiveSyncIndicator(false, "Live sync inactive");
-            stopLiveKeepAlive();
+            const connectedClientCount = getOpenHostChannelCount();
+            if (liveRole === LiveSyncRole.HOST && connectedClientCount) {
+                setLiveSyncStatus(
+                    `Live host: ${connectedClientCount} device${connectedClientCount === 1 ? "" : "s"} connected`,
+                    true,
+                );
+                setLiveSyncIndicator(true, "Live host has connected devices", connectedClientCount + 1);
+            } else {
+                setLiveSyncStatus("Live sync disconnected");
+                setLiveSyncIndicator(false, "Live sync inactive");
+                stopLiveKeepAlive();
+            }
         }
     });
 }
@@ -542,9 +631,15 @@ async function receiveLiveSnapshot(raw: string): Promise<void> {
 function configureHostChannel(session: string, channel: RTCDataChannel): void {
     hostChannels.set(session, channel);
     channel.addEventListener("open", () => {
-        const message = `Live host: ${hostChannels.size} device${hostChannels.size === 1 ? "" : "s"} connected`;
+        hostKeepAliveStates.set(session, {
+            lastReceivedAt: Date.now(),
+            probeAttempts: 0,
+            probeTimer: null,
+        });
+        const connectedClientCount = getOpenHostChannelCount();
+        const message = `Live host: ${connectedClientCount} device${connectedClientCount === 1 ? "" : "s"} connected`;
         setLiveSyncStatus(message, true);
-        setLiveSyncIndicator(true, message, hostChannels.size);
+        setLiveSyncIndicator(true, message, connectedClientCount + 1);
         broadcastLiveDeviceCount();
         showLiveSyncSuccess(message);
         liveInitialSnapshotPending = true;
@@ -557,13 +652,20 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
     channel.addEventListener("close", () => {
         hostChannels.delete(session);
         hostPeers.delete(session);
+        clearHostKeepAliveState(session);
         broadcastLiveDeviceCount();
-        setLiveSyncStatus(hostChannels.size
-            ? `Live host: ${hostChannels.size} device${hostChannels.size === 1 ? "" : "s"} connected`
+        const connectedClientCount = getOpenHostChannelCount();
+        setLiveSyncStatus(connectedClientCount
+            ? `Live host: ${connectedClientCount} device${connectedClientCount === 1 ? "" : "s"} connected`
             : "Live sync disconnected");
+        if (!connectedClientCount) stopLiveKeepAlive();
     });
     channel.addEventListener("message", (event) => {
         const message = String(event.data);
+        if (message === liveHeartbeatMessage || message === livePongMessage || message === legacyLivePingMessage) {
+            recordHostKeepAlive(session);
+            return;
+        }
         if (message.startsWith(liveKeepAlivePrefix)) return;
         if (!message.startsWith(liveSnapshotPrefix)) return;
         void receiveLiveSnapshot(message.slice(liveSnapshotPrefix.length)).catch((syncError) => {
@@ -595,6 +697,9 @@ async function createLiveHostOffer(): Promise<void> {
     peer.addEventListener("connectionstatechange", () => {
         if (peer.connectionState === "failed" || peer.connectionState === "closed") {
             hostPeers.delete(session);
+            clearHostKeepAliveState(session);
+            if (channel.readyState === "open" || channel.readyState === "connecting") channel.close();
+            if (!getOpenHostChannelCount()) stopLiveKeepAlive();
         }
     });
     await peer.setLocalDescription(await peer.createOffer());
@@ -616,9 +721,7 @@ async function createLiveHostOffer(): Promise<void> {
         margin: 2,
         width: 420,
     });
-    const connectedDevices = [...hostChannels.values()]
-        .filter((hostChannel) => hostChannel.readyState === "open")
-        .length;
+    const connectedDevices = getOpenHostChannelCount();
     core.liveSyncMessage.textContent = connectedDevices
         ? `${connectedDevices} device${connectedDevices === 1 ? "" : "s"} connected. Let another device scan this offer.`
         : "Let a device scan this live-sync offer.";
@@ -658,21 +761,30 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
     clientPeer = new RTCPeerConnection();
     getLivePeerRole(clientPeer);
     clientPeer.addEventListener("datachannel", (event) => {
-        clientChannel = event.channel;
-        clientChannel.addEventListener("open", () => {
+        const channel = event.channel;
+        clientChannel = channel;
+        channel.addEventListener("open", () => {
+            if (clientChannel !== channel) return;
             setLiveSyncStatus("Connected to live host", true);
             setLiveSyncIndicator(true, "Connected to live host", 1);
             liveInitialSnapshotPending = true;
             startLiveKeepAlive();
             void broadcastLiveSnapshot();
         });
-        clientChannel.addEventListener("close", () => {
+        channel.addEventListener("close", () => {
+            if (clientChannel !== channel) return;
+            clientChannel = null;
             setLiveSyncStatus("Live sync disconnected");
             setLiveSyncIndicator(false, "Live sync inactive");
             stopLiveKeepAlive();
         });
-        clientChannel.addEventListener("message", (messageEvent) => {
+        channel.addEventListener("message", (messageEvent) => {
+            if (clientChannel !== channel) return;
             const message = String(messageEvent.data);
+            if (message === liveProbeMessage || message === legacyLivePingMessage) {
+                if (channel.readyState === "open") channel.send(livePongMessage);
+                return;
+            }
             if (message.startsWith(liveKeepAlivePrefix)) return;
             if (message.startsWith(liveDeviceCountPrefix)) {
                 const count = Number.parseInt(message.slice(liveDeviceCountPrefix.length), 10);
