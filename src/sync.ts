@@ -5,6 +5,7 @@ import * as app from "./app";
 import { packInspectionStatuses, unpackInspectionStatuses } from "../lib/inspectionSync";
 import { createPermissiveLiveSnapshot } from "../lib/liveSyncPayload";
 import { createLiveSyncProof, verifyLiveSyncProof } from "../lib/liveSyncAuth";
+import { compareLiveSyncRevisions } from "../lib/liveSyncRevision";
 
 let syncStream: MediaStream | null = null;
 let scanLoopActive = false;
@@ -18,7 +19,6 @@ enum LiveSyncRole {
     CLIENT = "client",
 }
 let liveRole: LiveSyncRole | null = null;
-let liveInitialSnapshotPending = false;
 let guestAwaitingConflictResolution = false;
 let liveClientHeartbeatTimer: number | null = null;
 let liveHostKeepAliveTimer: number | null = null;
@@ -31,16 +31,41 @@ type HostKeepAliveState = {
     probeAttempts: number;
     probeTimer: number | null;
 };
+type LivePeerSyncState = {
+    nextOutboundSequence: number;
+    lastSentSequence: number;
+    lastReceivedSequence: number;
+    initialSnapshotPending: boolean;
+};
+type LiveStatusState = {
+    attendance: core.AttendanceStatus[];
+    inspection: core.InspectionStatus[];
+    removedStudents: boolean[];
+};
+type InternalLiveSyncRevisions = {
+    attendance: core.LiveSyncRevision[];
+    inspection: core.LiveSyncRevision[];
+    removedStudents: core.LiveSyncRevision[];
+};
 let clientPeer: RTCPeerConnection | null = null;
 let clientChannel: RTCDataChannel | null = null;
 const hostPeers = new Map<string, RTCPeerConnection>();
 const hostChannels = new Map<string, RTCDataChannel>();
 const hostKeepAliveStates = new Map<string, HostKeepAliveState>();
+const hostSyncStates = new Map<string, LivePeerSyncState>();
 const hostPeerAccessLevels = new Map<string, core.AccessLevel | null>();
 const hostAuthChallenges = new Map<string, string>();
 const acceptedHostAnswers = new Set<string>();
 let liveClientAccessLevel: core.AccessLevel | null = null;
 let liveClientSession: string | null = null;
+let clientSyncState: LivePeerSyncState | null = null;
+let liveSnapshotReceiveQueue: Promise<void> = Promise.resolve();
+let liveRevisionEventId: string | null = null;
+let liveRevisionCounter = 0;
+let liveAttendanceRevisions: core.LiveSyncRevision[] = [];
+let liveInspectionRevisions: core.LiveSyncRevision[] = [];
+let liveRemovedStudentRevisions: core.LiveSyncRevision[] = [];
+let observedLiveStatusState: LiveStatusState | null = null;
 const discrepancies = new Map<string, { name: string; local: core.AttendanceStatus; incoming: core.AttendanceStatus }>();
 const pendingSyncChoices = new Map<string, {
     record: core.RecordEntry;
@@ -109,6 +134,7 @@ function stopSyncCamera(): void {
 function resetFailedLiveJoin(): void {
     if (liveRole !== LiveSyncRole.CLIENT || clientPeer) return;
     liveRole = null;
+    clientSyncState = null;
     core.hostWebRTCButton.disabled = false;
     core.joinWebRTCButton.disabled = false;
     core.disconnectWebRTCButton.disabled = true;
@@ -246,6 +272,7 @@ function disconnectLiveSync(): void {
         if (state.probeTimer !== null) window.clearTimeout(state.probeTimer);
     });
     hostKeepAliveStates.clear();
+    hostSyncStates.clear();
     hostAuthChallenges.clear();
     clientPeer?.close();
     clientPeer = null;
@@ -258,7 +285,7 @@ function disconnectLiveSync(): void {
     liveClientAccessLevel = null;
     liveClientSession = null;
     liveRole = null;
-    liveInitialSnapshotPending = false;
+    clientSyncState = null;
     guestAwaitingConflictResolution = false;
     setLiveSyncIndicator(false, "Live sync inactive");
     setLiveSyncStatus("Live sync is disconnected");
@@ -321,17 +348,20 @@ async function createSyncPayload(): Promise<string> {
 }
 
 function decodePackedStatuses(value: string): Array<[number, core.AttendanceStatus]> {
+    return decodePackedStatusValues(value).flatMap((status, index) =>
+        status === core.AttendanceStatus.UNPROCESSED ? [] : [[index, status]]
+    );
+}
+
+function decodePackedStatusValues(value: string): core.AttendanceStatus[] {
     const padded = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
     const binary = atob(padded);
     const requiredBytes = Math.ceil(core.state.records.length / 4);
     if (binary.length < requiredBytes) throw new Error("This QR code does not contain all attendance statuses.");
-    const statuses: Array<[number, core.AttendanceStatus]> = [];
-    core.state.records.forEach((_, index) => {
+    return core.state.records.map((_, index) => {
         const statusCode = binary.charCodeAt(Math.floor(index / 4)) >> ((index % 4) * 2) & 3;
-        const status = core.codeStatuses[statusCode];
-        if (status !== core.AttendanceStatus.UNPROCESSED) statuses.push([index, status]);
+        return core.codeStatuses[statusCode];
     });
-    return statuses;
 }
 
 const inspectionStatusCodes: core.InspectionStatus[] = [
@@ -382,6 +412,254 @@ function isRemovedStudentIndices(value: unknown): value is number[] {
         );
 }
 
+function getLiveStatusState(): LiveStatusState {
+    return {
+        attendance: core.state.records.map((record) => core.getAttendanceStatus(record)),
+        inspection: core.getEventInspectionTeams().map((team) =>
+            core.getTeamInspectionStatus(team.teamCode, team.division)
+        ),
+        removedStudents: core.state.records.map((record) => core.isStudentRemoved(record)),
+    };
+}
+
+function resetLiveRevisionState(statusState: LiveStatusState): void {
+    liveRevisionEventId = core.state.eventId;
+    liveRevisionCounter = 0;
+    const initialRevision = (): core.LiveSyncRevision => ({ counter: 0, deviceId: "" });
+    liveAttendanceRevisions = statusState.attendance.map(initialRevision);
+    liveInspectionRevisions = statusState.inspection.map(initialRevision);
+    liveRemovedStudentRevisions = statusState.removedStudents.map(initialRevision);
+    observedLiveStatusState = statusState;
+}
+
+function ensureLiveRevisionState(): LiveStatusState {
+    const statusState = getLiveStatusState();
+    if (liveRevisionEventId !== core.state.eventId
+        || liveAttendanceRevisions.length !== statusState.attendance.length
+        || liveInspectionRevisions.length !== statusState.inspection.length
+        || liveRemovedStudentRevisions.length !== statusState.removedStudents.length
+        || !observedLiveStatusState) {
+        resetLiveRevisionState(statusState);
+    }
+    return statusState;
+}
+
+function captureLiveSyncRevisions(): core.LiveSyncRevisions {
+    const current = ensureLiveRevisionState();
+    const previous = observedLiveStatusState!;
+    const nextRevision = (): core.LiveSyncRevision => {
+        liveRevisionCounter += 1;
+        return { counter: liveRevisionCounter, deviceId: core.state.deviceId };
+    };
+    current.attendance.forEach((status, index) => {
+        if (status !== previous.attendance[index]) liveAttendanceRevisions[index] = nextRevision();
+    });
+    current.inspection.forEach((status, index) => {
+        if (status !== previous.inspection[index]) liveInspectionRevisions[index] = nextRevision();
+    });
+    current.removedStudents.forEach((removed, index) => {
+        if (removed !== previous.removedStudents[index]) liveRemovedStudentRevisions[index] = nextRevision();
+    });
+    observedLiveStatusState = current;
+    return encodeLiveSyncRevisions({
+        attendance: liveAttendanceRevisions,
+        inspection: liveInspectionRevisions,
+        removedStudents: liveRemovedStudentRevisions,
+    });
+}
+
+function encodeLiveSyncRevisions(revisions: InternalLiveSyncRevisions): core.LiveSyncRevisions {
+    const devices: string[] = [];
+    const deviceIndices = new Map<string, number>();
+    const encode = (items: core.LiveSyncRevision[]): core.LiveSyncRevisionEntry[] =>
+        items.flatMap((revision, index) => {
+            if (revision.counter === 0) return [];
+            let deviceIndex = deviceIndices.get(revision.deviceId);
+            if (deviceIndex === undefined) {
+                deviceIndex = devices.length;
+                devices.push(revision.deviceId);
+                deviceIndices.set(revision.deviceId, deviceIndex);
+            }
+            return [[index, revision.counter, deviceIndex]];
+        });
+    return {
+        devices,
+        attendance: encode(revisions.attendance),
+        inspection: encode(revisions.inspection),
+        removedStudents: encode(revisions.removedStudents),
+    };
+}
+
+function isValidLiveSyncRevisionEntries(
+    value: unknown,
+    expectedLength: number,
+    deviceCount: number,
+): value is core.LiveSyncRevisionEntry[] {
+    if (!Array.isArray(value)) return false;
+    let previousIndex = -1;
+    return value.every((entry) => {
+        if (!Array.isArray(entry)
+            || entry.length !== 3
+            || !Number.isSafeInteger(entry[0])
+            || entry[0] < 0
+            || entry[0] >= expectedLength
+            || entry[0] <= previousIndex
+            || !Number.isSafeInteger(entry[1])
+            || entry[1] < 1
+            || entry[1] > Number.MAX_SAFE_INTEGER
+            || !Number.isSafeInteger(entry[2])
+            || entry[2] < 0
+            || entry[2] >= deviceCount) return false;
+        previousIndex = entry[0];
+        return true;
+    });
+}
+
+function isValidLiveSyncMetadata(payload: core.ParsedSyncPayload): boolean {
+    if (payload.live === undefined) return true;
+    if (!payload.live || typeof payload.live !== "object"
+        || !Number.isSafeInteger(payload.live.sequence)
+        || payload.live.sequence < 1
+        || !payload.live.revisions
+        || typeof payload.live.revisions !== "object"
+        || !Array.isArray(payload.live.revisions.devices)
+        || payload.live.revisions.devices.length > 256
+        || !payload.live.revisions.devices.every((deviceId) =>
+            typeof deviceId === "string" && deviceId.length > 0 && deviceId.length <= 128
+        )
+        || new Set(payload.live.revisions.devices).size !== payload.live.revisions.devices.length) return false;
+    const permissive = payload.m === "permissive";
+    return isValidLiveSyncRevisionEntries(
+        payload.live.revisions.attendance,
+        permissive ? 0 : core.state.records.length,
+        payload.live.revisions.devices.length,
+    )
+        && isValidLiveSyncRevisionEntries(
+            payload.live.revisions.inspection,
+            core.getEventInspectionTeams().length,
+            payload.live.revisions.devices.length,
+        )
+        && isValidLiveSyncRevisionEntries(
+            payload.live.revisions.removedStudents,
+            permissive ? 0 : core.state.records.length,
+            payload.live.revisions.devices.length,
+        );
+}
+
+function decodeLiveSyncRevisionEntries(
+    entries: core.LiveSyncRevisionEntry[],
+    devices: string[],
+    expectedLength: number,
+): core.LiveSyncRevision[] {
+    const revisions = Array.from({ length: expectedLength }, () => ({ counter: 0, deviceId: "" }));
+    entries.forEach(([index, counter, deviceIndex]) => {
+        revisions[index] = { counter, deviceId: devices[deviceIndex] };
+    });
+    return revisions;
+}
+
+function decodeLiveSyncRevisions(
+    revisions: core.LiveSyncRevisions,
+    accessLevel: core.AccessLevel,
+): InternalLiveSyncRevisions {
+    const permissive = accessLevel === "permissive";
+    const decoded = {
+        attendance: decodeLiveSyncRevisionEntries(
+            revisions.attendance,
+            revisions.devices,
+            permissive ? 0 : core.state.records.length,
+        ),
+        inspection: decodeLiveSyncRevisionEntries(
+            revisions.inspection,
+            revisions.devices,
+            core.getEventInspectionTeams().length,
+        ),
+        removedStudents: decodeLiveSyncRevisionEntries(
+            revisions.removedStudents,
+            revisions.devices,
+            permissive ? 0 : core.state.records.length,
+        ),
+    };
+    Object.values(decoded).flat().forEach((revision) => {
+        liveRevisionCounter = Math.max(liveRevisionCounter, revision.counter);
+    });
+    return decoded;
+}
+
+function storeIncomingRevision(
+    current: core.LiveSyncRevision[],
+    index: number,
+    incoming: core.LiveSyncRevision,
+): void {
+    if (compareLiveSyncRevisions(incoming, current[index]) > 0) {
+        current[index] = { ...incoming };
+    }
+    liveRevisionCounter = Math.max(liveRevisionCounter, incoming.counter);
+}
+
+function mergeIncomingLiveRevisions(payload: core.ParsedSyncPayload): void {
+    const metadata = payload.live;
+    if (!metadata || !isValidLiveSyncMetadata(payload)) return;
+    if (payload.m !== "confidential" && payload.m !== "permissive") return;
+    const incomingRevisions = decodeLiveSyncRevisions(metadata.revisions, payload.m);
+    const statusState = ensureLiveRevisionState();
+    const incomingAttendance = payload.m === "confidential"
+        ? decodePackedStatusValues(payload.s || "")
+        : [];
+    incomingAttendance.forEach((status, index) => {
+        if (status === statusState.attendance[index]) {
+            storeIncomingRevision(
+                liveAttendanceRevisions,
+                index,
+                incomingRevisions.attendance[index],
+            );
+        }
+    });
+    if (typeof payload.i === "string") {
+        const teams = core.getEventInspectionTeams();
+        const inspectionStatuses = unpackInspectionStatuses(payload.i, teams.length);
+        inspectionStatuses.forEach((code, index) => {
+            const status = inspectionStatusCodes[code];
+            if (status === statusState.inspection[index]) {
+                storeIncomingRevision(
+                    liveInspectionRevisions,
+                    index,
+                    incomingRevisions.inspection[index],
+                );
+            }
+        });
+    }
+    if (payload.m === "confidential") {
+        const removedStudents = new Set(payload.r || []);
+        statusState.removedStudents.forEach((removed, index) => {
+            if (removed === removedStudents.has(index)) {
+                storeIncomingRevision(
+                    liveRemovedStudentRevisions,
+                    index,
+                    incomingRevisions.removedStudents[index],
+                );
+            }
+        });
+    }
+    observedLiveStatusState = getLiveStatusState();
+}
+
+function markResolvedAttendanceRevisions(keys: string[]): void {
+    ensureLiveRevisionState();
+    const recordIndices = new Set(keys.flatMap((key) => {
+        const index = core.state.records.findIndex((record) => core.attendanceKey(record) === key);
+        return index < 0 ? [] : [index];
+    }));
+    recordIndices.forEach((index) => {
+        liveRevisionCounter += 1;
+        liveAttendanceRevisions[index] = {
+            counter: liveRevisionCounter,
+            deviceId: core.state.deviceId,
+        };
+    });
+    observedLiveStatusState = getLiveStatusState();
+}
+
 async function refreshSyncQr(): Promise<void> {
     const payload = await createSyncPayload();
     await QRCode.toCanvas(core.syncCanvas, payload, { errorCorrectionLevel: "M", margin: 2, width: 320 });
@@ -396,6 +674,7 @@ const liveAuthAcceptedMessage = "vex-auth-accepted";
 const liveHeartbeatMessage = `${liveKeepAlivePrefix}heartbeat`;
 const liveProbeMessage = `${liveKeepAlivePrefix}probe`;
 const livePongMessage = `${liveKeepAlivePrefix}pong`;
+const liveResyncRequestMessage = `${liveKeepAlivePrefix}resync`;
 const legacyLivePingMessage = `${liveKeepAlivePrefix}ping`;
 const liveDeviceCountPrefix = "vex-devices:";
 const liveOfferPrefix = "vex-offer:";
@@ -428,17 +707,19 @@ function base64UrlToBytes(value: string): Uint8Array {
     return Uint8Array.from(binary, (character) => character.charCodeAt(0));
 }
 
+function isRTCSdpType(value: unknown): value is RTCSdpType {
+    return value === "offer"
+        || value === "pranswer"
+        || value === "answer"
+        || value === "rollback";
+}
+
 async function compressLiveQrPayload(payload: core.LiveOfferPayload | core.LiveAnswerPayload): Promise<{ prefix: "gzip" | "plain"; value: string }> {
     const CompressionStreamImpl = getCompressionStreamConstructor();
     if (!CompressionStreamImpl) throw new Error("Gzip QR compression is not supported by this browser.");
-    const compact = [
-        payload.t === "webrtc-offer" ? "o" : "a",
-        payload.e,
-        payload.h,
-        payload.session,
-        payload.sdp.type,
-        payload.sdp.sdp || "",
-    ] as const;
+    const compact = payload.t === "webrtc-offer"
+        ? ["o", payload.e, payload.h, payload.ih || "", payload.session, payload.sdp.type, payload.sdp.sdp || ""]
+        : ["a", payload.e, payload.h, payload.m || "", payload.session, payload.sdp.type, payload.sdp.sdp || ""];
     const json = JSON.stringify(compact);
     const stream = new Blob([json]).stream().pipeThrough(new CompressionStreamImpl("gzip"));
     return { prefix: "gzip", value: bytesToBase64Url(new Uint8Array(await new Response(stream).arrayBuffer())) };
@@ -455,19 +736,53 @@ async function decompressLiveQrPayload(value: string, compressed: boolean): Prom
     exactBytes.set(bytes);
     const stream = new Blob([exactBytes]).stream().pipeThrough(new DecompressionStreamImpl("gzip"));
     const json = await new Response(stream).text();
-    const compact = JSON.parse(json) as [string, string, string, string, "offer" | "answer", string];
-    const [kind, eventId, hashPrefix, session, sdpType, sdp] = compact;
-    if (!["o", "a"].includes(kind)
+    const compact = JSON.parse(json) as unknown[];
+    const isOffer = compact[0] === "o";
+    const isAnswer = compact[0] === "a";
+    const isNewShape = compact.length === 7 && (isOffer || isAnswer);
+    const isLegacyShape = compact.length === 6 && (isOffer || isAnswer);
+    const kind = compact[0];
+    const eventId = compact[1];
+    const hashPrefix = compact[2];
+    const offerInspectionHash = isOffer && isNewShape ? compact[3] : undefined;
+    const answerAccessLevel = isAnswer && isNewShape ? compact[3] : undefined;
+    const session = compact[isNewShape ? 4 : 3];
+    const sdpType = compact[isNewShape ? 5 : 4];
+    const sdp = compact[isNewShape ? 6 : 5];
+    if ((!isNewShape && !isLegacyShape)
         || typeof eventId !== "string"
         || typeof hashPrefix !== "string"
         || typeof session !== "string"
-        || typeof sdpType !== "string"
-        || typeof sdp !== "string") {
+        || !isRTCSdpType(sdpType)
+        || typeof sdp !== "string"
+        || (isOffer && isNewShape && typeof offerInspectionHash !== "string")
+        || (isAnswer && isNewShape
+            && answerAccessLevel !== ""
+            && answerAccessLevel !== "confidential"
+            && answerAccessLevel !== "permissive")) {
         throw new Error("The compressed live-sync QR code is invalid.");
     }
-    return kind === "o"
-        ? { t: "webrtc-offer", v: 1, e: eventId, h: hashPrefix, session, sdp: { type: sdpType, sdp } }
-        : { t: "webrtc-answer", v: 1, e: eventId, h: hashPrefix, session, sdp: { type: sdpType, sdp } };
+    return isOffer
+        ? {
+            t: "webrtc-offer",
+            v: 1,
+            e: eventId,
+            h: hashPrefix,
+            ...(typeof offerInspectionHash === "string" ? { ih: offerInspectionHash } : {}),
+            session,
+            sdp: { type: sdpType, sdp },
+        }
+        : {
+            t: "webrtc-answer",
+            v: 1,
+            e: eventId,
+            h: hashPrefix,
+            ...(answerAccessLevel === "confidential" || answerAccessLevel === "permissive"
+                ? { m: answerAccessLevel }
+                : {}),
+            session,
+            sdp: { type: sdpType, sdp },
+        };
 }
 
 function showLiveSyncSuccess(message: string): void {
@@ -520,6 +835,53 @@ function clearHostKeepAliveState(session: string): void {
     hostKeepAliveStates.delete(session);
 }
 
+function createLivePeerSyncState(): LivePeerSyncState {
+    return {
+        nextOutboundSequence: 1,
+        lastSentSequence: 0,
+        lastReceivedSequence: 0,
+        initialSnapshotPending: false,
+    };
+}
+
+function createLiveHeartbeat(state: LivePeerSyncState): string {
+    return `${liveHeartbeatMessage}:${state.lastSentSequence}:${state.lastReceivedSequence}`;
+}
+
+function parseLiveHeartbeat(message: string): { sent: number; received: number } | null {
+    if (message === liveHeartbeatMessage) return { sent: 0, received: 0 };
+    const prefix = `${liveHeartbeatMessage}:`;
+    if (!message.startsWith(prefix)) return null;
+    const [sentText, receivedText, ...extra] = message.slice(prefix.length).split(":");
+    const sent = Number(sentText);
+    const received = Number(receivedText);
+    if (extra.length
+        || !Number.isSafeInteger(sent)
+        || sent < 0
+        || !Number.isSafeInteger(received)
+        || received < 0) return null;
+    return { sent, received };
+}
+
+function handleLiveHeartbeat(
+    channel: RTCDataChannel,
+    state: LivePeerSyncState,
+    message: string,
+    hostSession?: string,
+): void {
+    const heartbeat = parseLiveHeartbeat(message);
+    if (!heartbeat) return;
+    if (heartbeat.sent > state.lastReceivedSequence) {
+        channel.send(liveResyncRequestMessage);
+    }
+    if (heartbeat.received < state.lastSentSequence) {
+        void broadcastLiveSnapshot(hostSession).catch((syncError) => {
+            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+        });
+    }
+    if (hostSession) channel.send(createLiveHeartbeat(state));
+}
+
 function recordHostKeepAlive(session: string): void {
     const state = hostKeepAliveStates.get(session);
     if (!state) return;
@@ -567,7 +929,8 @@ function startLiveKeepAlive(): void {
         if (liveClientHeartbeatTimer !== null) return;
         liveClientHeartbeatTimer = window.setInterval(() => {
             if (clientChannel?.readyState !== "open") return;
-            clientChannel.send(liveHeartbeatMessage);
+            if (!clientSyncState) clientSyncState = createLivePeerSyncState();
+            clientChannel.send(createLiveHeartbeat(clientSyncState));
         }, liveKeepAliveIntervalMs);
     }
 }
@@ -626,43 +989,126 @@ function getLivePeerRole(peer: RTCPeerConnection): void {
     });
 }
 
-async function broadcastLiveSnapshot(): Promise<void> {
+async function broadcastLiveSnapshot(targetSession?: string): Promise<void> {
     announcePermissiveLiveAccess();
     if (core.syncRuntime.liveApplyingSnapshot || liveRole === null) return;
     if (liveRole === LiveSyncRole.HOST && !getOpenHostChannelCount()) return;
     if (liveRole === LiveSyncRole.CLIENT && clientChannel?.readyState !== "open") return;
-    const snapshot = await createSyncPayload();
+    const revisions = captureLiveSyncRevisions();
+    const parsedSnapshot = JSON.parse(await createSyncPayload()) as core.SyncPayload;
+    parsedSnapshot.live = { sequence: 0, revisions };
     if (liveRole === LiveSyncRole.HOST) {
-        const parsedSnapshot = JSON.parse(snapshot) as core.SyncPayload;
         const permissiveSnapshot = parsedSnapshot.m === "permissive"
             ? parsedSnapshot
             : createPermissiveLiveSnapshot(parsedSnapshot, await core.getInspectionDatasetHash());
         hostChannels.forEach((channel, session) => {
+            if (targetSession && session !== targetSession) return;
             if (channel.readyState !== "open") return;
             const accessLevel = hostPeerAccessLevels.get(session);
             if (accessLevel === undefined || accessLevel === null) return;
+            const syncState = hostSyncStates.get(session);
+            if (!syncState) return;
             const peerSnapshot = accessLevel === "permissive"
                 ? permissiveSnapshot
                 : parsedSnapshot;
+            const sequence = syncState.nextOutboundSequence++;
+            syncState.lastSentSequence = sequence;
+            peerSnapshot.live = {
+                sequence,
+                revisions: peerSnapshot.live!.revisions,
+            };
             channel.send(liveSnapshotPrefix + JSON.stringify(peerSnapshot));
         });
     } else if (clientChannel?.readyState === "open") {
+        if (!clientSyncState) clientSyncState = createLivePeerSyncState();
         const clientSnapshot = core.state.accessLevel === "confidential"
             && liveClientAccessLevel === "permissive"
-            ? JSON.stringify(createPermissiveLiveSnapshot(
-                JSON.parse(snapshot) as core.SyncPayload,
+            ? createPermissiveLiveSnapshot(
+                parsedSnapshot,
                 await core.getInspectionDatasetHash(),
-            ))
-            : snapshot;
-        clientChannel.send(liveSnapshotPrefix + clientSnapshot);
+            )
+            : parsedSnapshot;
+        const sequence = clientSyncState.nextOutboundSequence++;
+        clientSyncState.lastSentSequence = sequence;
+        clientSnapshot.live = {
+            sequence,
+            revisions: clientSnapshot.live?.revisions || revisions,
+        };
+        clientChannel.send(liveSnapshotPrefix + JSON.stringify(clientSnapshot));
     }
 }
 
+function applyVersionedInspectionStatuses(
+    value: string | undefined,
+    revisions: core.LiveSyncRevision[],
+    sourceDevice: core.SyncDevice,
+    preserveNotInspected: boolean,
+): void {
+    if (value === undefined) return;
+    const teams = core.getEventInspectionTeams();
+    const statusCodes = unpackInspectionStatuses(value, teams.length);
+    let changed = false;
+    teams.forEach((team, index) => {
+        const incoming = inspectionStatusCodes[statusCodes[index]];
+        if (preserveNotInspected && incoming === core.InspectionStatus.NOT_INSPECTED) return;
+        const incomingRevision = revisions[index];
+        if (compareLiveSyncRevisions(incomingRevision, liveInspectionRevisions[index]) <= 0) return;
+        if (core.getTeamInspectionStatus(team.teamCode, team.division) !== incoming) {
+            core.setInspectionStatus(team.teamCode, team.division, incoming, "live-sync", sourceDevice);
+            changed = true;
+        }
+        storeIncomingRevision(liveInspectionRevisions, index, incomingRevision);
+    });
+    if (changed) core.saveInspection();
+}
+
+function applyVersionedRemovedStudents(
+    removedIndices: number[],
+    revisions: core.LiveSyncRevision[],
+    sourceDevice: core.SyncDevice,
+): void {
+    const incomingRemoved = new Set(removedIndices);
+    const mergedRemoved = new Set(core.getRemovedStudentIndices());
+    let changed = false;
+    core.state.records.forEach((record, index) => {
+        const incomingRevision = revisions[index];
+        if (compareLiveSyncRevisions(incomingRevision, liveRemovedStudentRevisions[index]) <= 0) return;
+        const incoming = incomingRemoved.has(index);
+        if (core.isStudentRemoved(record) !== incoming) {
+            changed = true;
+            if (incoming) mergedRemoved.add(index);
+            else mergedRemoved.delete(index);
+        }
+        storeIncomingRevision(liveRemovedStudentRevisions, index, incomingRevision);
+    });
+    if (changed) core.mergeRemovedStudentIndices([...mergedRemoved], "live-sync", sourceDevice);
+}
+
+function acknowledgeReceivedSnapshot(
+    state: LivePeerSyncState | null,
+    sequence: number | undefined,
+): void {
+    if (!state || sequence === undefined) return;
+    state.lastReceivedSequence = Math.max(state.lastReceivedSequence, sequence);
+}
+
 async function receiveLiveSnapshot(raw: string, sourceSession?: string): Promise<void> {
+    if (liveRole === LiveSyncRole.HOST
+        && (!sourceSession || !hostChannels.has(sourceSession))) return;
+    if (liveRole === LiveSyncRole.CLIENT && !clientChannel) return;
     core.syncRuntime.liveApplyingSnapshot = true;
-    let snapshotHandled = false;
     try {
         const payload = JSON.parse(raw) as core.ParsedSyncPayload;
+        if (!isValidLiveSyncMetadata(payload)) {
+            throw new Error("This live sync snapshot has invalid revision metadata.");
+        }
+        const hostSyncState = liveRole === LiveSyncRole.HOST && sourceSession
+            ? hostSyncStates.get(sourceSession)
+            : null;
+        const peerSyncState = hostSyncState || (liveRole === LiveSyncRole.CLIENT ? clientSyncState : null);
+        const sequence = payload.live?.sequence;
+        if (sequence !== undefined && peerSyncState
+            && sequence <= peerSyncState.lastReceivedSequence) return;
         if (liveRole === LiveSyncRole.HOST
             && sourceSession
             && payload.m === "confidential"
@@ -670,17 +1116,34 @@ async function receiveLiveSnapshot(raw: string, sourceSession?: string): Promise
         if (liveRole === LiveSyncRole.CLIENT
             && core.state.accessLevel === "permissive"
             && payload.m === "confidential") return;
-        if (payload.m === "permissive" || (liveInitialSnapshotPending && liveRole === LiveSyncRole.HOST)) {
-            await applySyncPayload(raw, liveInitialSnapshotPending, true);
+        const initialHostSnapshot = hostSyncState?.initialSnapshotPending === true;
+        const initialClientSnapshot = liveRole === LiveSyncRole.CLIENT
+            && clientSyncState?.initialSnapshotPending === true;
+        if (payload.m === "permissive" || initialHostSnapshot) {
+            await applySyncPayload(raw, initialHostSnapshot, true);
         } else {
-            await applyLiveSnapshot(raw, true, liveInitialSnapshotPending && liveRole === LiveSyncRole.CLIENT);
+            await applyLiveSnapshot(raw, true, initialClientSnapshot);
         }
-        snapshotHandled = true;
+        mergeIncomingLiveRevisions(payload);
+        acknowledgeReceivedSnapshot(peerSyncState, sequence);
+        if (initialHostSnapshot && hostSyncState) hostSyncState.initialSnapshotPending = false;
+        if (initialClientSnapshot && clientSyncState) clientSyncState.initialSnapshotPending = false;
     } finally {
         core.syncRuntime.liveApplyingSnapshot = false;
-        if (snapshotHandled) liveInitialSnapshotPending = false;
     }
     if (liveRole === LiveSyncRole.HOST) await broadcastLiveSnapshot();
+}
+
+function enqueueLiveSnapshot(raw: string, sourceSession?: string): void {
+    const state = liveRole === LiveSyncRole.HOST && sourceSession
+        ? hostSyncStates.get(sourceSession)
+        : liveRole === LiveSyncRole.CLIENT ? clientSyncState : null;
+    if (!state) return;
+    liveSnapshotReceiveQueue = liveSnapshotReceiveQueue
+        .then(() => receiveLiveSnapshot(raw, sourceSession))
+        .catch((syncError: unknown) => {
+            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+        });
 }
 
 async function verifyLivePeerAccess(
@@ -710,8 +1173,11 @@ async function verifyLivePeerAccess(
 }
 
 function configureHostChannel(session: string, channel: RTCDataChannel): void {
+    const syncState = createLivePeerSyncState();
+    hostSyncStates.set(session, syncState);
     hostChannels.set(session, channel);
     channel.addEventListener("open", () => {
+        syncState.initialSnapshotPending = true;
         hostKeepAliveStates.set(session, {
             lastReceivedAt: Date.now(),
             probeAttempts: 0,
@@ -729,7 +1195,6 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
         ).join("");
         hostAuthChallenges.set(session, challenge);
         channel.send(liveAuthChallengePrefix + challenge);
-        liveInitialSnapshotPending = true;
         startLiveKeepAlive();
         void broadcastLiveSnapshot();
         void createLiveHostOffer().catch((liveError) => {
@@ -738,9 +1203,11 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
     });
     channel.addEventListener("close", () => {
         hostChannels.delete(session);
+        hostSyncStates.delete(session);
         hostPeers.delete(session);
         hostPeerAccessLevels.delete(session);
         hostAuthChallenges.delete(session);
+        acceptedHostAnswers.delete(session);
         clearHostKeepAliveState(session);
         broadcastLiveDeviceCount();
         const connectedClientCount = getOpenHostChannelCount();
@@ -768,15 +1235,24 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
                 });
             return;
         }
-        if (message === liveHeartbeatMessage || message === livePongMessage || message === legacyLivePingMessage) {
+        if (message === liveHeartbeatMessage || message.startsWith(`${liveHeartbeatMessage}:`)) {
             recordHostKeepAlive(session);
+            handleLiveHeartbeat(channel, syncState, message, session);
+            return;
+        }
+        if (message === livePongMessage || message === legacyLivePingMessage) {
+            recordHostKeepAlive(session);
+            return;
+        }
+        if (message === liveResyncRequestMessage) {
+            void broadcastLiveSnapshot(session).catch((syncError) => {
+                core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+            });
             return;
         }
         if (message.startsWith(liveKeepAlivePrefix)) return;
         if (!message.startsWith(liveSnapshotPrefix)) return;
-        void receiveLiveSnapshot(message.slice(liveSnapshotPrefix.length), session).catch((syncError) => {
-            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-        });
+        enqueueLiveSnapshot(message.slice(liveSnapshotPrefix.length), session);
     });
 }
 
@@ -803,8 +1279,10 @@ async function createLiveHostOffer(): Promise<void> {
     peer.addEventListener("connectionstatechange", () => {
         if (peer.connectionState === "failed" || peer.connectionState === "closed") {
             hostPeers.delete(session);
+            hostSyncStates.delete(session);
             hostPeerAccessLevels.delete(session);
             hostAuthChallenges.delete(session);
+            acceptedHostAnswers.delete(session);
             clearHostKeepAliveState(session);
             if (channel.readyState === "open" || channel.readyState === "connecting") channel.close();
             if (!getOpenHostChannelCount()) stopLiveKeepAlive();
@@ -874,7 +1352,10 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
     core.regenerateLiveQrButton.hidden = true;
     core.liveRoleTitle.textContent = "Guest instructions";
     core.liveRoleHelp.textContent = "Keep this scanner open. After the host offer is scanned, show the answer QR code to the host.";
+    clientChannel = null;
+    clientSyncState = null;
     clientPeer?.close();
+    clientSyncState = createLivePeerSyncState();
     clientPeer = new RTCPeerConnection();
     getLivePeerRole(clientPeer);
     clientPeer.addEventListener("datachannel", (event) => {
@@ -884,7 +1365,7 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
             if (clientChannel !== channel) return;
             setLiveSyncStatus("Connected to live host", true);
             setLiveSyncIndicator(true, "Connected to live host", 1);
-            liveInitialSnapshotPending = true;
+            if (clientSyncState) clientSyncState.initialSnapshotPending = true;
             startLiveKeepAlive();
             void broadcastLiveSnapshot();
         });
@@ -892,6 +1373,7 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
             if (clientChannel !== channel) return;
             clientChannel = null;
             liveClientSession = null;
+            clientSyncState = null;
             setLiveSyncStatus("Live sync disconnected");
             setLiveSyncIndicator(false, "Live sync inactive");
             stopLiveKeepAlive();
@@ -934,6 +1416,16 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
                 if (channel.readyState === "open") channel.send(livePongMessage);
                 return;
             }
+            if (message === liveHeartbeatMessage || message.startsWith(`${liveHeartbeatMessage}:`)) {
+                if (clientSyncState) handleLiveHeartbeat(channel, clientSyncState, message);
+                return;
+            }
+            if (message === liveResyncRequestMessage) {
+                void broadcastLiveSnapshot().catch((syncError) => {
+                    core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+                });
+                return;
+            }
             if (message === liveAuthAcceptedMessage) {
                 if (liveClientAccessLevel === "confidential"
                     && core.state.accessLevel === "confidential"
@@ -954,9 +1446,7 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
                 return;
             }
             if (!message.startsWith(liveSnapshotPrefix)) return;
-            void receiveLiveSnapshot(message.slice(liveSnapshotPrefix.length)).catch((syncError) => {
-                core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-            });
+            enqueueLiveSnapshot(message.slice(liveSnapshotPrefix.length));
         });
     });
     await clientPeer.setRemoteDescription(payload.sdp);
@@ -1056,41 +1546,49 @@ async function applyLiveSnapshot(raw: string, showChanges: boolean = true, initi
         || !isRemovedStudentIndices(payload.r)
         || !isSyncDevice(payload.d)
         || !isSyncNotes(payload.n)
+        || !isValidLiveSyncMetadata(payload)
     ) {
         throw new Error("This live sync snapshot is not valid for the selected event.");
     }
+    if (payload.live) ensureLiveRevisionState();
+    const liveRevisions = payload.live && payload.m
+        ? decodeLiveSyncRevisions(payload.live.revisions, payload.m)
+        : null;
     const sourceDevice = payload.d;
     if (payload.h !== await core.getDatasetHash()) {
         throw new Error("The live sync data.csv fingerprint does not match this device.");
     }
     core.mergeEventNotes(payload.n, "live-sync", sourceDevice);
-    core.mergeRemovedStudentIndices(payload.r, "live-sync", sourceDevice);
-    applyInspectionStatuses(payload.i, "live-sync", sourceDevice, initialGuest);
+    if (liveRevisions) {
+        applyVersionedRemovedStudents(payload.r, liveRevisions.removedStudents, sourceDevice);
+        applyVersionedInspectionStatuses(
+            payload.i,
+            liveRevisions.inspection,
+            sourceDevice,
+            initialGuest,
+        );
+    } else {
+        core.mergeRemovedStudentIndices(payload.r, "live-sync", sourceDevice);
+        applyInspectionStatuses(payload.i, "live-sync", sourceDevice, initialGuest);
+    }
 
-    const statuses = decodePackedStatuses(payload.s);
+    const statuses = decodePackedStatusValues(payload.s);
     const overridden: string[] = [];
-    let changedCount = 0;
-    const incomingStatuses = new Map<number, core.AttendanceStatus>();
-    core.state.records.forEach((_, index) => incomingStatuses.set(index, core.AttendanceStatus.UNPROCESSED));
-    statuses.forEach((entry) => {
-        if (Array.isArray(entry) && typeof entry[0] === "number" && core.isAttendanceStatus(entry[1])) {
-            incomingStatuses.set(entry[0], entry[1]);
-        }
-    });
-
     core.state.records.forEach((record, index) => {
-        const incoming = incomingStatuses.get(index) || core.AttendanceStatus.UNPROCESSED;
+        const incoming = statuses[index];
         const local = core.getAttendanceStatus(record);
         if (initialGuest && local !== incoming) {
             overridden.push(`${record.name}: ${local} -> ${incoming}`);
-            changedCount += 1;
             return;
         }
-        if (local !== incoming) {
-            overridden.push(`${record.name}: ${local} -> ${incoming}`);
-            changedCount += 1;
-        }
+        const incomingRevision = liveRevisions?.attendance[index];
+        if (incomingRevision
+            && compareLiveSyncRevisions(incomingRevision, liveAttendanceRevisions[index]) <= 0) return;
+        if (local !== incoming) overridden.push(`${record.name}: ${local} -> ${incoming}`);
         core.setAttendanceStatus(record, incoming, "live-sync", sourceDevice);
+        if (incomingRevision) {
+            storeIncomingRevision(liveAttendanceRevisions, index, incomingRevision);
+        }
     });
 
     core.saveAttendance();
@@ -1139,9 +1637,11 @@ async function applySyncPayload(
         || !isRemovedStudentIndices(payload.r)
         || !isSyncDevice(payload.d)
         || !isSyncNotes(payload.n)
+        || !isValidLiveSyncMetadata(payload)
     ) {
         throw new Error("This QR code is not valid for the selected event.");
     }
+    if (live && payload.live) ensureLiveRevisionState();
     if (!core.state.accessLevel) throw new Error("Enter an event password before syncing.");
     if (core.state.accessLevel === "permissive" && payload.m !== "permissive") {
         throw new Error("Permissive access can only receive inspection and team-note syncs.");
@@ -1159,7 +1659,17 @@ async function applySyncPayload(
     }
     if (payload.m === "permissive") {
         const source = live ? "live-sync" : "qr-sync";
-        applyInspectionStatuses(payload.i, source, payload.d, liveInitial);
+        if (live && payload.live) {
+            const revisions = decodeLiveSyncRevisions(payload.live.revisions, payload.m);
+            applyVersionedInspectionStatuses(
+                payload.i,
+                revisions.inspection,
+                payload.d,
+                liveInitial,
+            );
+        } else {
+            applyInspectionStatuses(payload.i, source, payload.d, liveInitial);
+        }
         core.mergeEventNotes(payload.n, source, payload.d);
         core.renderPreservingScrollCallback();
         await refreshSyncQr();
@@ -1173,12 +1683,22 @@ async function applySyncPayload(
     const source = live ? "live-sync" : "qr-sync";
     core.mergeEventNotes(payload.n, source, sourceDevice);
     core.mergeRemovedStudentIndices(payload.r, source, sourceDevice);
-    applyInspectionStatuses(
-        payload.i,
-        source,
-        sourceDevice,
-        liveInitial,
-    );
+    if (live && payload.live) {
+        const revisions = decodeLiveSyncRevisions(payload.live.revisions, payload.m);
+        applyVersionedInspectionStatuses(
+            payload.i,
+            revisions.inspection,
+            sourceDevice,
+            liveInitial,
+        );
+    } else {
+        applyInspectionStatuses(
+            payload.i,
+            source,
+            sourceDevice,
+            liveInitial,
+        );
+    }
     discrepancies.clear();
     pendingSyncChoices.clear();
     const importedCounts = new Map<core.AttendanceStatus, number>(core.attendanceStatuses.map((status) => [status, 0]));
@@ -1485,6 +2005,9 @@ core.applySyncReviewButton.addEventListener("click", async () => {
         core.setAttendanceStatus(choice.record, status, "qr-sync", choice.sourceDevice);
         appliedCount += 1;
     });
+    if (liveRole === LiveSyncRole.HOST) {
+        markResolvedAttendanceRevisions([...pendingSyncChoices.keys()]);
+    }
     core.saveAttendance();
     core.renderPreservingScrollCallback();
     pendingSyncChoices.clear();

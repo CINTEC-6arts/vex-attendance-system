@@ -99,6 +99,16 @@ confidential guest that switches to permissive access remains connected and
 notifies the host to limit subsequent snapshots. Switching back to confidential
 access requires disconnecting and joining again.
 
+New live snapshots include per-channel sequence numbers and sparse per-field
+logical revisions for attendance, inspection, and removed-student state.
+Revisions use a counter and a stable device-ID tie-break so concurrent edits
+converge without overwriting unrelated changes. Initial conflict handling is
+tracked independently for each peer. Heartbeats report the latest sent and
+received snapshot sequences; if a peer has not received the latest snapshot,
+the sender retransmits a full snapshot, including when no further user change
+occurs. Snapshots from older peers without revision metadata retain the
+existing merge behaviour.
+
 ## Keep-alive
 
 Each guest sends a small heartbeat every 30 seconds. If the hub receives no
@@ -106,6 +116,8 @@ heartbeat or response for 60 seconds, it probes that guest and retries once
 after 15 seconds. If neither probe receives a response within its 15-second
 window, the hub closes only that guest's connection. Since the hub checks every
 5 seconds, a silent peer is removed about 90-95 seconds after its last response.
+The same heartbeat also carries snapshot sequence acknowledgements for recovery;
+this is separate from the connection liveness timeout.
 
 ## Offline behaviour
 

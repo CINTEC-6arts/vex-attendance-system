@@ -71,6 +71,22 @@ export type SyncPayload = {
     r: number[];
     d: SyncDevice;
     n: SyncNotes;
+    live?: LiveSyncMetadata;
+};
+export type LiveSyncRevision = {
+    counter: number;
+    deviceId: string;
+};
+export type LiveSyncRevisionEntry = [index: number, counter: number, deviceIndex: number];
+export type LiveSyncRevisions = {
+    devices: string[];
+    attendance: LiveSyncRevisionEntry[];
+    inspection: LiveSyncRevisionEntry[];
+    removedStudents: LiveSyncRevisionEntry[];
+};
+export type LiveSyncMetadata = {
+    sequence: number;
+    revisions: LiveSyncRevisions;
 };
 export type SyncDevice = {
     id: string;
@@ -86,6 +102,7 @@ export type ParsedSyncPayload = {
     r?: number[];
     d?: SyncDevice;
     n?: SyncNotes;
+    live?: LiveSyncMetadata;
 };
 export type LiveOfferPayload = {
     t: "webrtc-offer";
