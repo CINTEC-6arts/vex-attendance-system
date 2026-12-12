@@ -4,6 +4,7 @@ import * as core from "./core";
 import * as app from "./app";
 import { packInspectionStatuses, unpackInspectionStatuses } from "../lib/inspectionSync";
 import { createPermissiveLiveSnapshot } from "../lib/liveSyncPayload";
+import { createLiveSyncProof, verifyLiveSyncProof } from "../lib/liveSyncAuth";
 
 let syncStream: MediaStream | null = null;
 let scanLoopActive = false;
@@ -35,9 +36,11 @@ let clientChannel: RTCDataChannel | null = null;
 const hostPeers = new Map<string, RTCPeerConnection>();
 const hostChannels = new Map<string, RTCDataChannel>();
 const hostKeepAliveStates = new Map<string, HostKeepAliveState>();
-const hostPeerAccessLevels = new Map<string, core.AccessLevel>();
+const hostPeerAccessLevels = new Map<string, core.AccessLevel | null>();
+const hostAuthChallenges = new Map<string, string>();
 const acceptedHostAnswers = new Set<string>();
 let liveClientAccessLevel: core.AccessLevel | null = null;
+let liveClientSession: string | null = null;
 const discrepancies = new Map<string, { name: string; local: core.AttendanceStatus; incoming: core.AttendanceStatus }>();
 const pendingSyncChoices = new Map<string, {
     record: core.RecordEntry;
@@ -83,6 +86,13 @@ function announcePermissiveLiveAccess(): void {
         || core.state.accessLevel !== "permissive"
         || liveClientAccessLevel === "permissive"
         || clientChannel?.readyState !== "open") return;
+    requestPermissiveLiveScope();
+}
+
+function requestPermissiveLiveScope(force: boolean = false): void {
+    if (liveRole !== LiveSyncRole.CLIENT
+        || clientChannel?.readyState !== "open"
+        || (!force && liveClientAccessLevel === "permissive")) return;
     clientChannel.send(livePermissiveAccessMessage);
     liveClientAccessLevel = "permissive";
 }
@@ -236,6 +246,7 @@ function disconnectLiveSync(): void {
         if (state.probeTimer !== null) window.clearTimeout(state.probeTimer);
     });
     hostKeepAliveStates.clear();
+    hostAuthChallenges.clear();
     clientPeer?.close();
     clientPeer = null;
     clientChannel = null;
@@ -245,6 +256,7 @@ function disconnectLiveSync(): void {
     hostPeerAccessLevels.clear();
     acceptedHostAnswers.clear();
     liveClientAccessLevel = null;
+    liveClientSession = null;
     liveRole = null;
     liveInitialSnapshotPending = false;
     guestAwaitingConflictResolution = false;
@@ -378,6 +390,9 @@ async function refreshSyncQr(): Promise<void> {
 const liveSnapshotPrefix = "vex-sync:";
 const liveKeepAlivePrefix = "vex-live:";
 const livePermissiveAccessMessage = "vex-access:permissive";
+const liveAuthChallengePrefix = "vex-auth-challenge:";
+const liveAuthResponsePrefix = "vex-auth-response:";
+const liveAuthAcceptedMessage = "vex-auth-accepted";
 const liveHeartbeatMessage = `${liveKeepAlivePrefix}heartbeat`;
 const liveProbeMessage = `${liveKeepAlivePrefix}probe`;
 const livePongMessage = `${liveKeepAlivePrefix}pong`;
@@ -624,21 +639,34 @@ async function broadcastLiveSnapshot(): Promise<void> {
             : createPermissiveLiveSnapshot(parsedSnapshot, await core.getInspectionDatasetHash());
         hostChannels.forEach((channel, session) => {
             if (channel.readyState !== "open") return;
-            const peerSnapshot = hostPeerAccessLevels.get(session) === "permissive"
+            const accessLevel = hostPeerAccessLevels.get(session);
+            if (accessLevel === undefined || accessLevel === null) return;
+            const peerSnapshot = accessLevel === "permissive"
                 ? permissiveSnapshot
                 : parsedSnapshot;
             channel.send(liveSnapshotPrefix + JSON.stringify(peerSnapshot));
         });
     } else if (clientChannel?.readyState === "open") {
-        clientChannel.send(liveSnapshotPrefix + snapshot);
+        const clientSnapshot = core.state.accessLevel === "confidential"
+            && liveClientAccessLevel === "permissive"
+            ? JSON.stringify(createPermissiveLiveSnapshot(
+                JSON.parse(snapshot) as core.SyncPayload,
+                await core.getInspectionDatasetHash(),
+            ))
+            : snapshot;
+        clientChannel.send(liveSnapshotPrefix + clientSnapshot);
     }
 }
 
-async function receiveLiveSnapshot(raw: string): Promise<void> {
+async function receiveLiveSnapshot(raw: string, sourceSession?: string): Promise<void> {
     core.syncRuntime.liveApplyingSnapshot = true;
     let snapshotHandled = false;
     try {
         const payload = JSON.parse(raw) as core.ParsedSyncPayload;
+        if (liveRole === LiveSyncRole.HOST
+            && sourceSession
+            && payload.m === "confidential"
+            && hostPeerAccessLevels.get(sourceSession) !== "confidential") return;
         if (liveRole === LiveSyncRole.CLIENT
             && core.state.accessLevel === "permissive"
             && payload.m === "confidential") return;
@@ -655,6 +683,32 @@ async function receiveLiveSnapshot(raw: string): Promise<void> {
     if (liveRole === LiveSyncRole.HOST) await broadcastLiveSnapshot();
 }
 
+async function verifyLivePeerAccess(
+    session: string,
+    channel: RTCDataChannel,
+    proof: string,
+): Promise<void> {
+    const challenge = hostAuthChallenges.get(session);
+    const proofKey = core.state.liveSyncProofKey;
+    if (!challenge || !proofKey) return;
+    const valid = await verifyLiveSyncProof(
+        proofKey,
+        core.state.eventId,
+        session,
+        challenge,
+        proof,
+    );
+    if (!valid
+        || hostAuthChallenges.get(session) !== challenge
+        || channel.readyState !== "open"
+        || core.state.accessLevel !== "confidential"
+        || core.state.liveSyncProofKey !== proofKey) return;
+    hostAuthChallenges.delete(session);
+    hostPeerAccessLevels.set(session, "confidential");
+    channel.send(liveAuthAcceptedMessage);
+    await broadcastLiveSnapshot();
+}
+
 function configureHostChannel(session: string, channel: RTCDataChannel): void {
     hostChannels.set(session, channel);
     channel.addEventListener("open", () => {
@@ -669,6 +723,12 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
         setLiveSyncIndicator(true, message, connectedClientCount + 1);
         broadcastLiveDeviceCount();
         showLiveSyncSuccess(message);
+        const challenge = Array.from(
+            crypto.getRandomValues(new Uint8Array(32)),
+            (byte) => byte.toString(16).padStart(2, "0"),
+        ).join("");
+        hostAuthChallenges.set(session, challenge);
+        channel.send(liveAuthChallengePrefix + challenge);
         liveInitialSnapshotPending = true;
         startLiveKeepAlive();
         void broadcastLiveSnapshot();
@@ -680,6 +740,7 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
         hostChannels.delete(session);
         hostPeers.delete(session);
         hostPeerAccessLevels.delete(session);
+        hostAuthChallenges.delete(session);
         clearHostKeepAliveState(session);
         broadcastLiveDeviceCount();
         const connectedClientCount = getOpenHostChannelCount();
@@ -691,6 +752,7 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
     channel.addEventListener("message", (event) => {
         const message = String(event.data);
         if (message === livePermissiveAccessMessage) {
+            hostAuthChallenges.delete(session);
             if (hostPeerAccessLevels.get(session) !== "permissive") {
                 hostPeerAccessLevels.set(session, "permissive");
                 void broadcastLiveSnapshot().catch((syncError) => {
@@ -699,13 +761,20 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
             }
             return;
         }
+        if (message.startsWith(liveAuthResponsePrefix)) {
+            void verifyLivePeerAccess(session, channel, message.slice(liveAuthResponsePrefix.length))
+                .catch((syncError) => {
+                    core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+                });
+            return;
+        }
         if (message === liveHeartbeatMessage || message === livePongMessage || message === legacyLivePingMessage) {
             recordHostKeepAlive(session);
             return;
         }
         if (message.startsWith(liveKeepAlivePrefix)) return;
         if (!message.startsWith(liveSnapshotPrefix)) return;
-        void receiveLiveSnapshot(message.slice(liveSnapshotPrefix.length)).catch((syncError) => {
+        void receiveLiveSnapshot(message.slice(liveSnapshotPrefix.length), session).catch((syncError) => {
             core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
         });
     });
@@ -735,6 +804,7 @@ async function createLiveHostOffer(): Promise<void> {
         if (peer.connectionState === "failed" || peer.connectionState === "closed") {
             hostPeers.delete(session);
             hostPeerAccessLevels.delete(session);
+            hostAuthChallenges.delete(session);
             clearHostKeepAliveState(session);
             if (channel.readyState === "open" || channel.readyState === "connecting") channel.close();
             if (!getOpenHostChannelCount()) stopLiveKeepAlive();
@@ -794,6 +864,7 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
             : "The live-sync data.csv fingerprint does not match this device.");
     }
     liveClientAccessLevel = core.state.accessLevel;
+    liveClientSession = payload.session;
     liveRole = LiveSyncRole.CLIENT;
     core.hostWebRTCButton.disabled = true;
     core.joinWebRTCButton.disabled = true;
@@ -820,6 +891,7 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
         channel.addEventListener("close", () => {
             if (clientChannel !== channel) return;
             clientChannel = null;
+            liveClientSession = null;
             setLiveSyncStatus("Live sync disconnected");
             setLiveSyncIndicator(false, "Live sync inactive");
             stopLiveKeepAlive();
@@ -827,8 +899,50 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
         channel.addEventListener("message", (messageEvent) => {
             if (clientChannel !== channel) return;
             const message = String(messageEvent.data);
+            if (message.startsWith(liveAuthChallengePrefix)) {
+                const challenge = message.slice(liveAuthChallengePrefix.length);
+                if (!/^[0-9a-f]{64}$/.test(challenge)) return;
+                const proofKey = core.state.liveSyncProofKey;
+                const session = liveClientSession;
+                if (liveClientAccessLevel !== "confidential"
+                    || core.state.accessLevel !== "confidential"
+                    || !proofKey
+                    || !session) {
+                    setLiveSyncStatus("Connected with inspection-only live sync", true);
+                    requestPermissiveLiveScope(true);
+                    void broadcastLiveSnapshot().catch((syncError) => {
+                        core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+                    });
+                    return;
+                }
+                void createLiveSyncProof(proofKey, core.state.eventId, session, challenge)
+                    .then((proof) => {
+                        if (clientChannel !== channel
+                            || channel.readyState !== "open"
+                            || liveClientAccessLevel !== "confidential"
+                            || core.state.accessLevel !== "confidential"
+                            || core.state.liveSyncProofKey !== proofKey
+                            || liveClientSession !== session) return;
+                        channel.send(liveAuthResponsePrefix + proof);
+                    })
+                    .catch((authError) => {
+                        core.showErrorPopup(authError instanceof Error ? authError.message : String(authError));
+                    });
+                return;
+            }
             if (message === liveProbeMessage || message === legacyLivePingMessage) {
                 if (channel.readyState === "open") channel.send(livePongMessage);
+                return;
+            }
+            if (message === liveAuthAcceptedMessage) {
+                if (liveClientAccessLevel === "confidential"
+                    && core.state.accessLevel === "confidential"
+                    && core.state.liveSyncProofKey) {
+                    setLiveSyncStatus("Connected to live host", true);
+                }
+                void broadcastLiveSnapshot().catch((syncError) => {
+                    core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+                });
                 return;
             }
             if (message.startsWith(liveKeepAlivePrefix)) return;
@@ -901,7 +1015,8 @@ async function acceptLiveHostAnswer(raw: string, compressed: boolean = false): P
     if (acceptedHostAnswers.has(payload.session)) return;
     const peer = hostPeers.get(payload.session);
     if (!peer) throw new Error("This live-sync answer does not match an active host offer.");
-    hostPeerAccessLevels.set(payload.session, accessLevel);
+    hostPeerAccessLevels.set(payload.session, accessLevel === "confidential" ? null : "permissive");
+    hostAuthChallenges.delete(payload.session);
     await peer.setRemoteDescription(payload.sdp);
     acceptedHostAnswers.add(payload.session);
     core.liveSyncMessage.textContent = "Connecting live-sync device...";

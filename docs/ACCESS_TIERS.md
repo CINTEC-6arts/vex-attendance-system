@@ -49,6 +49,11 @@ students, and student notes are excluded. Permissive QR sync has the same
 limited data scope and rejects confidential snapshots. Attendance exports
 include both team and student notes.
 
+Live-sync clients are initially limited to permissive data. The hub sends full
+confidential snapshots only after verifying a one-time proof derived from the
+confidential archive password. A client-supplied access-tier claim alone does
+not grant confidential live-sync access.
+
 Confidential users can mark students as removed. Removed students remain visible
 for restoration but are excluded from attendance tallies and team-wide status
 changes. Removal state is saved locally and included in confidential QR/live

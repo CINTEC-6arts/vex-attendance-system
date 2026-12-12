@@ -340,6 +340,7 @@ async function loadEventData(requiredTier?: core.AccessLevel) {
     }
     const { files, tier } = loaded;
     core.state.accessLevel = tier;
+    core.state.liveSyncProofKey = loaded.liveSyncProofKey;
     updateAccessControls();
     core.loadingProgress.value = 1;
     if (tier === "permissive") {
@@ -1061,6 +1062,7 @@ export async function switchEvent(eventId: string) {
     confidentialRetryUsed = false;
     core.state.eventId = eventId;
     core.state.accessLevel = null;
+    core.state.liveSyncProofKey = null;
     core.state.records = [];
     core.state.teams = [];
     updateAccessControls();
@@ -1088,6 +1090,7 @@ export async function switchEvent(eventId: string) {
         render();
     } catch (loadError) {
         core.state.accessLevel = null;
+        core.state.liveSyncProofKey = null;
         core.state.records = [];
         core.state.teams = [];
         updateAccessControls();
@@ -1131,6 +1134,7 @@ export async function retryConfidentialAccess(): Promise<void> {
         core.state.teams = [...teams.values()];
         core.state.records = [];
         core.state.accessLevel = "permissive";
+        core.state.liveSyncProofKey = null;
         updateAccessControls();
         populateTeams();
         core.statusElement.textContent = `${core.state.teams.length} teams available for inspection`;
@@ -1150,6 +1154,7 @@ export async function retryConfidentialAccess(): Promise<void> {
         if (loadError instanceof PasswordCancelledError) return;
         confidentialRetryUsed = true;
         core.state.accessLevel = "permissive";
+        core.state.liveSyncProofKey = null;
         core.state.records = [];
         core.state.teams = inspectionTeams;
         updateAccessControls();

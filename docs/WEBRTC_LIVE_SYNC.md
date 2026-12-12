@@ -72,6 +72,9 @@ TURN service is required on a private hotspot or LAN.
 The host offer includes both the full-data fingerprint (`h`) and the
 inspection-only fingerprint (`ih`). The guest answer identifies its access
 tier; permissive guests use the inspection-only fingerprint.
+The host does not trust that tier claim to grant confidential data. It first
+sends a random challenge over the data channel and verifies a response derived
+from the confidential archive password before sending full snapshots.
 
 ## Attendance messages
 

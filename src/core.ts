@@ -132,6 +132,7 @@ export const state = {
     records: [] as RecordEntry[],
     teams: [] as InspectionTeam[],
     accessLevel: null as AccessLevel | null,
+    liveSyncProofKey: null as CryptoKey | null,
     eventId: "",
     query: "",
     teamCode: "",
