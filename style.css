@@ -268,6 +268,8 @@ body {
 .current-date-time {
     grid-column: 2;
     justify-self: center;
+    font-weight: bold;
+    color: var(--muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
