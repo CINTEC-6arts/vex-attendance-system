@@ -142,12 +142,16 @@ const cameraAndFaultBootstrap = String.raw`(() => {
         sent: () => [...sentMessages],
         cameraCount: () => cameras.length,
         relayRequested: () => relayRequested,
-        pauseRelay: () => {
+        pauseRelay: (message = "QR relay paused") => {
             relayRequested = false;
             const button = document.querySelector("#sync-lab-relay");
             if (button) button.textContent = "Resume QR relay";
             const status = document.querySelector("#sync-lab-relay-status");
-            if (status) status.textContent = "QR relay paused";
+            if (status) status.textContent = message;
+        },
+        setRelayStatus: (message) => {
+            const status = document.querySelector("#sync-lab-relay-status");
+            if (status) status.textContent = message;
         },
         installPanel: (role, startRelay) => {
             relayRequested = startRelay;
@@ -287,7 +291,8 @@ declare global {
             cameraCount(): number;
             clearFaults(): void;
             relayRequested(): boolean;
-            pauseRelay(): void;
+            pauseRelay(message?: string): void;
+            setRelayStatus(message: string): void;
             installPanel(role: string, startRelay: boolean): void;
             accelerateClock(factor: number): void;
         };
@@ -629,6 +634,93 @@ async function runScenario(
     }
 }
 
+type QrRelayState = {
+    lastHostQr: string;
+    lastGuestQr: string;
+};
+
+async function relayLocalQrOnce(
+    host: Page,
+    guest: Page,
+    state: QrRelayState,
+): Promise<boolean> {
+    const [hostRelay, guestRelay, hostConnected, guestConnected] = await Promise.all([
+        host.evaluate(() => window.__liveSyncLab.relayRequested()),
+        guest.evaluate(() => window.__liveSyncLab.relayRequested()),
+        host.locator("#live-sync-status").textContent(),
+        guest.locator("#live-sync-status").textContent(),
+    ]);
+    if (hostConnected?.toLowerCase().includes("connected")
+        && guestConnected?.toLowerCase().includes("connected")) {
+        await Promise.all([
+            host.evaluate(() => window.__liveSyncLab.pauseRelay("Connected; QR relay stopped")),
+            guest.evaluate(() => window.__liveSyncLab.pauseRelay("Connected; QR relay stopped")),
+            guest.evaluate(() => window.__liveSyncLab.clearQr()),
+        ]);
+        return true;
+    }
+    if (!hostRelay && !guestRelay) return false;
+
+    const hostQr = await host.locator("#live-sync-qr").evaluate(
+        (element) => {
+            const canvas = element as HTMLCanvasElement;
+            return !canvas.hidden && canvas.width >= 400 ? canvas.toDataURL("image/png") : "";
+        },
+    );
+    const guestCameraReady = await guest.evaluate(() => window.__liveSyncLab.cameraCount() > 0);
+    if (hostQr && guestCameraReady && hostQr !== state.lastHostQr) {
+        await guest.evaluate((qr) => window.__liveSyncLab.setQr(qr), hostQr);
+        state.lastHostQr = hostQr;
+        await Promise.all([
+            host.evaluate(() => window.__liveSyncLab.setRelayStatus("Host offer relayed; waiting for guest answer")),
+            guest.evaluate(() => window.__liveSyncLab.setRelayStatus("Host offer relayed; scanning")),
+        ]);
+    }
+
+    const guestQr = await guest.locator("#live-sync-qr").evaluate(
+        (element) => {
+            const canvas = element as HTMLCanvasElement;
+            return !canvas.hidden && canvas.width >= 400 ? canvas.toDataURL("image/png") : "";
+        },
+    );
+    const hostCameraReady = await host.evaluate(() => window.__liveSyncLab.cameraCount() > 0);
+    if (guestQr && hostCameraReady && guestQr !== state.lastGuestQr) {
+        await host.evaluate((qr) => window.__liveSyncLab.setQr(qr), guestQr);
+        state.lastGuestQr = guestQr;
+        await Promise.all([
+            host.evaluate(() => window.__liveSyncLab.setRelayStatus("Guest answer relayed; connecting")),
+            guest.evaluate(() => window.__liveSyncLab.setRelayStatus("Guest answer relayed; connecting")),
+        ]);
+    }
+    return false;
+}
+
+async function pairThroughLocalQrRelay(host: Page, guest: Page): Promise<void> {
+    await openLiveSync(host, "host");
+    await openLiveSync(guest, "guest");
+    await host.evaluate(() => window.__liveSyncLab.installPanel("HUB", true));
+    await guest.evaluate(() => window.__liveSyncLab.installPanel("GUEST", false));
+    const state: QrRelayState = { lastHostQr: "", lastGuestQr: "" };
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+        if (await relayLocalQrOnce(host, guest, state)) return;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const diagnostics = await Promise.all([
+        host.evaluate(() => ({
+            status: document.querySelector("#live-sync-status")?.textContent,
+            message: document.querySelector("#live-sync-message")?.textContent,
+            sent: window.__liveSyncLab.sent(),
+        })),
+        guest.evaluate(() => ({
+            status: document.querySelector("#live-sync-status")?.textContent,
+            message: document.querySelector("#live-sync-message")?.textContent,
+            sent: window.__liveSyncLab.sent(),
+        })),
+    ]);
+    throw new Error(`Local QR relay did not connect both peers: ${JSON.stringify(diagnostics)}`);
+}
+
 async function runInteractive(lab: Lab & { close(): Promise<void> }, guestPermissive: boolean): Promise<void> {
     if (!lab.guestBrowser) throw new Error("Interactive mode requires two browser instances.");
     const host = await createPage(lab, confidentialPassword, "host");
@@ -646,52 +738,24 @@ async function runInteractive(lab: Lab & { close(): Promise<void> }, guestPermis
         : "Both instances loaded with confidential access.");
     console.log("Use the Local Sync Lab panels to relay QR codes or inject outgoing message faults.");
 
-    let lastHostQr = "";
-    let lastGuestQr = "";
+    const state: QrRelayState = { lastHostQr: "", lastGuestQr: "" };
+    let relayInProgress = false;
     const relayTimer = setInterval(async () => {
+        if (relayInProgress) return;
+        relayInProgress = true;
         try {
-            const [hostRelay, guestRelay, hostConnected, guestConnected] = await Promise.all([
-                host.page.evaluate(() => window.__liveSyncLab.relayRequested()),
-                guest.page.evaluate(() => window.__liveSyncLab.relayRequested()),
-                host.page.locator("#live-sync-status").textContent(),
-                guest.page.locator("#live-sync-status").textContent(),
-            ]);
-            if (hostConnected?.toLowerCase().includes("connected")
-                && guestConnected?.toLowerCase().includes("connected")) {
-                await Promise.all([
-                    host.page.evaluate(() => window.__liveSyncLab.pauseRelay()),
-                    guest.page.evaluate(() => window.__liveSyncLab.pauseRelay()),
-                    guest.page.evaluate(() => window.__liveSyncLab.clearQr()),
-                ]);
-                return;
-            }
-            if (!hostRelay && !guestRelay) return;
-
-            const hostQr = await host.page.locator("#live-sync-qr").evaluate(
-                (element) => {
-                    const canvas = element as HTMLCanvasElement;
-                    return !canvas.hidden && canvas.width >= 400 ? canvas.toDataURL("image/png") : "";
-                },
-            );
-            const guestCameraReady = await guest.page.evaluate(() => window.__liveSyncLab.cameraCount() > 0);
-            if (hostQr && guestCameraReady && hostQr !== lastHostQr) {
-                await guest.page.evaluate((qr) => window.__liveSyncLab.setQr(qr), hostQr);
-                lastHostQr = hostQr;
-            }
-
-            const guestQr = await guest.page.locator("#live-sync-qr").evaluate(
-                (element) => {
-                    const canvas = element as HTMLCanvasElement;
-                    return !canvas.hidden && canvas.width >= 400 ? canvas.toDataURL("image/png") : "";
-                },
-            );
-            const hostCameraReady = await host.page.evaluate(() => window.__liveSyncLab.cameraCount() > 0);
-            if (guestQr && hostCameraReady && guestQr !== lastGuestQr) {
-                await host.page.evaluate((qr) => window.__liveSyncLab.setQr(qr), guestQr);
-                lastGuestQr = guestQr;
-            }
+            await relayLocalQrOnce(host.page, guest.page, state);
         } catch (error) {
             console.warn("Local QR relay paused after an error.", error);
+            const message = error instanceof Error ? error.message : String(error);
+            await Promise.all([
+                host.page.evaluate((text) => window.__liveSyncLab.setRelayStatus(`Relay error: ${text}`), message),
+                guest.page.evaluate((text) => window.__liveSyncLab.setRelayStatus(`Relay error: ${text}`), message),
+            ]).catch((statusError: unknown) => {
+                console.warn("Could not display the QR relay error.", statusError);
+            });
+        } finally {
+            relayInProgress = false;
         }
     }, 250);
     try {
@@ -720,6 +784,22 @@ async function main(): Promise<void> {
             await runInteractive(lab, guestPermissive);
             return;
         }
+
+        await runScenario("local QR relay pairs hub and guest through the manual Host/Guest flow", async () => {
+            const host = await createPage(lab!, confidentialPassword);
+            const guest = await createPage(lab!, confidentialPassword);
+            try {
+                await pairThroughLocalQrRelay(host.page, guest.page);
+                await host.page.waitForFunction(
+                    () => window.__liveSyncLab.sent().includes("vex-auth-accepted"),
+                    undefined,
+                    { timeout: 10000 },
+                );
+            } finally {
+                await host.context.close();
+                await guest.context.close();
+            }
+        }, failures, selection);
 
         await runScenario("confidential sync, popup close, and full-snapshot recovery after one dropped update", async () => {
             const host = await createPage(lab!, confidentialPassword);

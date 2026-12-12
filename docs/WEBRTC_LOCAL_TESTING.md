@@ -49,9 +49,10 @@ bun run sync:lab -- --guest-permissive
 The **Local Sync Lab** panel is test-only and injected by the runner. It can
 pause/resume QR relaying, drop, delay, or duplicate the next selected outgoing
 message, corrupt a confidential proof, silence heartbeats/probe responses, and
-accelerate the hub's timeout clock. The regular app UI remains available for
-changing attendance, inspection statuses, and notes. Click **Disconnect** in
-the app and resume the QR relay to pair again.
+accelerate the hub's timeout clock. Its status shows when the host offer and
+guest answer have been relayed, and displays relay errors. The regular app UI
+remains available for changing attendance, inspection statuses, and notes.
+Click **Disconnect** in the app and resume the QR relay to pair again.
 
 To corrupt the proof before pairing, pause QR relay in HUB, start Host and
 Guest, choose **Confidential proof** in GUEST's panel and click **Corrupt next
