@@ -428,17 +428,19 @@ function base64UrlToBytes(value: string): Uint8Array {
     return Uint8Array.from(binary, (character) => character.charCodeAt(0));
 }
 
+function isRTCSdpType(value: unknown): value is RTCSdpType {
+    return value === "offer"
+        || value === "pranswer"
+        || value === "answer"
+        || value === "rollback";
+}
+
 async function compressLiveQrPayload(payload: core.LiveOfferPayload | core.LiveAnswerPayload): Promise<{ prefix: "gzip" | "plain"; value: string }> {
     const CompressionStreamImpl = getCompressionStreamConstructor();
     if (!CompressionStreamImpl) throw new Error("Gzip QR compression is not supported by this browser.");
-    const compact = [
-        payload.t === "webrtc-offer" ? "o" : "a",
-        payload.e,
-        payload.h,
-        payload.session,
-        payload.sdp.type,
-        payload.sdp.sdp || "",
-    ] as const;
+    const compact = payload.t === "webrtc-offer"
+        ? ["o", payload.e, payload.h, payload.ih || "", payload.session, payload.sdp.type, payload.sdp.sdp || ""]
+        : ["a", payload.e, payload.h, payload.m || "", payload.session, payload.sdp.type, payload.sdp.sdp || ""];
     const json = JSON.stringify(compact);
     const stream = new Blob([json]).stream().pipeThrough(new CompressionStreamImpl("gzip"));
     return { prefix: "gzip", value: bytesToBase64Url(new Uint8Array(await new Response(stream).arrayBuffer())) };
@@ -455,19 +457,53 @@ async function decompressLiveQrPayload(value: string, compressed: boolean): Prom
     exactBytes.set(bytes);
     const stream = new Blob([exactBytes]).stream().pipeThrough(new DecompressionStreamImpl("gzip"));
     const json = await new Response(stream).text();
-    const compact = JSON.parse(json) as [string, string, string, string, "offer" | "answer", string];
-    const [kind, eventId, hashPrefix, session, sdpType, sdp] = compact;
-    if (!["o", "a"].includes(kind)
+    const compact = JSON.parse(json) as unknown[];
+    const isOffer = compact[0] === "o";
+    const isAnswer = compact[0] === "a";
+    const isNewShape = compact.length === 7 && (isOffer || isAnswer);
+    const isLegacyShape = compact.length === 6 && (isOffer || isAnswer);
+    const kind = compact[0];
+    const eventId = compact[1];
+    const hashPrefix = compact[2];
+    const offerInspectionHash = isOffer && isNewShape ? compact[3] : undefined;
+    const answerAccessLevel = isAnswer && isNewShape ? compact[3] : undefined;
+    const session = compact[isNewShape ? 4 : 3];
+    const sdpType = compact[isNewShape ? 5 : 4];
+    const sdp = compact[isNewShape ? 6 : 5];
+    if ((!isNewShape && !isLegacyShape)
         || typeof eventId !== "string"
         || typeof hashPrefix !== "string"
         || typeof session !== "string"
-        || typeof sdpType !== "string"
-        || typeof sdp !== "string") {
+        || !isRTCSdpType(sdpType)
+        || typeof sdp !== "string"
+        || (isOffer && isNewShape && typeof offerInspectionHash !== "string")
+        || (isAnswer && isNewShape
+            && answerAccessLevel !== ""
+            && answerAccessLevel !== "confidential"
+            && answerAccessLevel !== "permissive")) {
         throw new Error("The compressed live-sync QR code is invalid.");
     }
-    return kind === "o"
-        ? { t: "webrtc-offer", v: 1, e: eventId, h: hashPrefix, session, sdp: { type: sdpType, sdp } }
-        : { t: "webrtc-answer", v: 1, e: eventId, h: hashPrefix, session, sdp: { type: sdpType, sdp } };
+    return isOffer
+        ? {
+            t: "webrtc-offer",
+            v: 1,
+            e: eventId,
+            h: hashPrefix,
+            ...(typeof offerInspectionHash === "string" ? { ih: offerInspectionHash } : {}),
+            session,
+            sdp: { type: sdpType, sdp },
+        }
+        : {
+            t: "webrtc-answer",
+            v: 1,
+            e: eventId,
+            h: hashPrefix,
+            ...(answerAccessLevel === "confidential" || answerAccessLevel === "permissive"
+                ? { m: answerAccessLevel }
+                : {}),
+            session,
+            sdp: { type: sdpType, sdp },
+        };
 }
 
 function showLiveSyncSuccess(message: string): void {

@@ -5,6 +5,8 @@
     "scripts": {
         "build": "bun run _clean-dist && bun scripts/pack-data.ts --production && bun build index.html src/argon2Worker.ts --outdir=dist --sourcemap=external --minify",
         "watch": "bun run _prebuild && bun build index.html src/argon2Worker.ts --outdir=dist --sourcemap=external --minify --watch",
+        "test:sync": "bun scripts/liveSyncLab.ts",
+        "sync:lab": "bun scripts/liveSyncLab.ts --interactive",
         "_prebuild": "bun run _clean-dist && bun run _pack-data",
         "_clean-dist": "bun scripts/clean-dist.ts",
         "_pack-data": "bun scripts/pack-data.ts",
@@ -18,6 +20,7 @@
         "archiver": "^8.0.0",
         "inherits": "^2.0.4",
         "minimatch": "^11.0.9",
+        "playwright-core": "1.65.1",
         "typescript": "latest"
     },
     "dependencies": {
