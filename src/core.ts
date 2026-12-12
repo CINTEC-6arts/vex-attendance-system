@@ -119,6 +119,7 @@ export const query = <T extends Element>(selector: string): T => {
     if (!element) throw new Error(`Missing required element: ${selector}`);
     return element;
 };
+export const currentDateTime = query<HTMLTimeElement>("#current-date-time");
 export const child = <T extends Element>(parent: Element, selector: string): T => {
     const element = parent.querySelector<T>(selector);
     if (!element) throw new Error(`Missing required child element: ${selector}`);

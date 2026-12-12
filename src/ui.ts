@@ -3,6 +3,25 @@ import { createChangelogCsv } from "../lib/changelog";
 import { zipSync } from "fflate";
 import * as core from "./core";
 
+const currentDateTimeFormatter = new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+});
+
+function updateCurrentDateTime(): void {
+    const now = new Date();
+    core.currentDateTime.dateTime = now.toISOString();
+    core.currentDateTime.textContent = currentDateTimeFormatter.format(now);
+}
+
+updateCurrentDateTime();
+window.setInterval(updateCurrentDateTime, 1000);
+
 function requestNoteText(title: string, initialValue: string): Promise<string | null> {
     core.noteDialogTitle.textContent = title;
     core.noteInput.value = initialValue;
