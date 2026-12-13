@@ -83,7 +83,7 @@ async function fetchWithRetry(url: string, signal?: AbortSignal): Promise<Respon
     let lastError: unknown;
     for (let attempt = 1; attempt <= core.maxFetchAttempts; attempt += 1) {
         try {
-            const response = await fetch(url, { signal });
+            const response = await fetch(url, { signal, cache: "no-cache" });
             if (response.ok) return response;
             lastError = new Error(`${response.status} ${response.statusText}`);
         } catch (error) {

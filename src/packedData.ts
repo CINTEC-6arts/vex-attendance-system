@@ -232,10 +232,13 @@ export async function loadPackedEvent(
     if (!selected) throw new WrongPasswordError(event.eventName);
 
     const archive = selected.archive;
-    const response = await fetchArchive(`data/${encodeURIComponent(archive.artifactPath)}`);
+    const archiveUrl = `data/${encodeURIComponent(archive.artifactPath)}?v=${encodeURIComponent(archive.SHA256)}`;
+    const response = await fetchArchive(archiveUrl);
     const archiveBytes = await readArchive(response, archive, onArchiveDownloadProgress);
     if (archiveBytes.byteLength !== archive.size) {
-        throw new Error(`Archive size mismatch for ${event.eventName}.`);
+        throw new Error(
+            `Archive size mismatch for ${event.eventName}: expected ${archive.size} bytes, received ${archiveBytes.byteLength}.`,
+        );
     }
     if (await sha256(archiveBytes) !== archive.SHA256) {
         throw new Error(`Archive SHA-256 mismatch for ${event.eventName}.`);

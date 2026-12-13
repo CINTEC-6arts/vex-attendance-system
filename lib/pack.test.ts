@@ -5,7 +5,44 @@ import path from "node:path";
 import { decryptFile } from "./cryptHelper";
 import { parseCSVRows } from "./csv";
 import { pack } from "./pack";
+import { loadPackedEvent } from "../src/packedData";
 import { extractTarGz } from "./zipHelper";
+
+test("archive fetches are versioned by their digest", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "vex-archive-cache-test-"));
+    try {
+        const source = path.join(root, "source");
+        const eventDir = path.join(source, "event-test");
+        const output = path.join(root, "output");
+        fs.mkdirSync(eventDir, { recursive: true });
+        fs.writeFileSync(
+            path.join(eventDir, "data.csv"),
+            "team_code,division,organisation,name\n0001A,ES,Test Org,Test Student",
+        );
+
+        const packed = await pack({
+            eventName: "Test event",
+            dirName: "event-test",
+            confidentialPassword: null,
+            permissivePassword: null,
+        }, source, output);
+        const archive = packed.access.confidential;
+        const archiveBytes = fs.readFileSync(path.join(output, archive.artifactPath));
+        let requestedUrl = "";
+
+        const loaded = await loadPackedEvent(packed, async (url) => {
+            requestedUrl = url;
+            return new Response(archiveBytes);
+        });
+
+        expect(requestedUrl).toBe(
+            `data/${encodeURIComponent(archive.artifactPath)}?v=${encodeURIComponent(archive.SHA256)}`,
+        );
+        expect(loaded.files.has("data.csv")).toBe(true);
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
 
 test("permissive archive contains only distinct team inspection data", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "vex-access-tier-test-"));
