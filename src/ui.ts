@@ -423,7 +423,7 @@ core.exportAttendanceButton.addEventListener("click", () => {
         "attendance.csv": new TextEncoder().encode(attendanceCsv),
         "changelog.csv": new TextEncoder().encode(changelogCsv),
     });
-    const fileName = `${core.state.eventId}-attendance-${new Date().toISOString().slice(0, 10)}.zip`;
+    const fileName = `${core.state.eventId}-attendance@${new Date().toLocaleString("sv-SE").replace(/-|:/g, "").replace(/\s/g, "-")}.zip`;
     const url = URL.createObjectURL(new Blob([archive], { type: "application/zip" }));
     const link = document.createElement("a");
     link.href = url;
