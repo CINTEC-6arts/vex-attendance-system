@@ -245,25 +245,25 @@
                             <span class="material-symbols-outlined" aria-hidden="true">cell_wifi</span>
                             Guest
                         </button>
-                        <button id="disconnect-webrtc" class="action-button secondary" type="button" disabled>
-                            <span class="material-symbols-outlined" aria-hidden="true">link_off</span>
-                            Disconnect
-                        </button>
                     </div>
+                    <fieldset id="live-pairing-method" class="live-pairing-method" data-mode="qr">
+                        <legend>Pairing method</legend>
+                        <label>
+                            <input type="radio" name="live-pairing-method" value="qr" checked>
+                            <span>QR</span>
+                        </label>
+                        <label>
+                            <input type="radio" name="live-pairing-method" value="manual">
+                            <span>Copy/paste</span>
+                        </label>
+                    </fieldset>
+                    <button id="disconnect-webrtc" class="action-button secondary" type="button" disabled>
+                        <span class="material-symbols-outlined" aria-hidden="true">link_off</span>
+                        Disconnect
+                    </button>
                     <span id="live-sync-status" class="status">Live sync is disconnected</span>
                 </div>
-                <fieldset id="live-pairing-method" class="live-pairing-method">
-                    <legend>Pair using</legend>
-                    <label>
-                        <input type="radio" name="live-pairing-method" value="qr" checked>
-                        QR code
-                    </label>
-                    <label>
-                        <input type="radio" name="live-pairing-method" value="manual">
-                        Copy and paste
-                    </label>
-                    <small>Choose the same method on both devices before connecting.</small>
-                </fieldset>
+                <small id="live-pairing-hint" class="live-pairing-hint">Choose the same method on both devices before connecting.</small>
                 <section id="live-role-instructions" class="live-role-instructions" hidden>
                     <strong id="live-role-title"></strong>
                     <p id="live-role-help"></p>

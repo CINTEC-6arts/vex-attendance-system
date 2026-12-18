@@ -408,6 +408,7 @@ function setLiveSyncStatus(message: string, connected: boolean = false): void {
 function updateLivePairingPresentation(): void {
     const manual = livePairingMethod === "manual";
     core.livePairingMethod.disabled = liveRole !== null;
+    core.livePairingMethod.dataset.mode = livePairingMethod;
     core.liveQrPanel.hidden = liveRole === null || manual;
     core.liveScannerPanel.hidden = liveRole === null || manual;
     core.liveManualPanel.hidden = liveRole === null || !manual;

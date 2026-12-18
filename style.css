@@ -1213,16 +1213,25 @@ select:focus {
 }
 
 .live-sync {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-areas:
+        "actions pairing disconnect"
+        "status status status";
     align-items: center;
-    flex-wrap: wrap;
-    gap: 10px;
+    gap: 10px 12px;
     margin: 4px 0 16px;
 }
 
 .live-sync-actions {
+    grid-area: actions;
     display: flex;
     gap: 8px;
+}
+
+#disconnect-webrtc {
+    grid-area: disconnect;
+    justify-self: end;
 }
 
 .live-sync .action-button.secondary {
@@ -1237,6 +1246,7 @@ select:focus {
 }
 
 .live-sync .status {
+    grid-area: status;
     color: var(--muted);
     font-size: 12px;
 }
@@ -1265,46 +1275,96 @@ select:focus {
 }
 
 .live-pairing-method {
-    display: flex;
+    position: relative;
+    isolation: isolate;
+    grid-area: pairing;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: center;
-    flex-wrap: wrap;
-    gap: 12px 20px;
-    margin: 4px 0 16px;
-    padding: 10px 12px;
-    border: 1px solid var(--line-muted);
-    border-radius: 10px;
-    background: var(--surface-panel);
+    box-sizing: border-box;
+    width: 220px;
+    height: 44px;
+    margin: 0 auto;
+    padding: 4px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: var(--surface-input);
 }
 
 .live-pairing-method legend {
-    padding: 0 5px;
-    color: var(--muted);
-    font-size: 12px;
-    font-weight: 700;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+.live-pairing-method::before {
+    position: absolute;
+    z-index: -1;
+    top: 4px;
+    left: 4px;
+    width: calc(50% - 8px);
+    height: 34px;
+    border-radius: 999px;
+    background: var(--accent-blue-button);
+    content: "";
+    transition: transform 160ms ease;
+}
+
+.live-pairing-method[data-mode="manual"]::before {
+    transform: translateX(calc(100% + 4px));
 }
 
 .live-pairing-method label {
-    display: inline-flex;
+    position: relative;
+    z-index: 1;
+    display: flex;
     align-items: center;
-    gap: 7px;
+    justify-content: center;
+    height: 34px;
     color: var(--ink);
-    font-size: 13px;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
     cursor: pointer;
 }
 
 .live-pairing-method input {
-    accent-color: var(--accent);
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
 }
 
-.live-pairing-method small {
-    flex-basis: 100%;
+.live-pairing-method[data-mode="qr"] label:first-of-type,
+.live-pairing-method[data-mode="manual"] label:last-of-type {
+    color: var(--white);
+}
+
+.live-pairing-method label:focus-within {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 999px;
+}
+
+.live-pairing-method:disabled {
+    opacity: .6;
+}
+
+.live-pairing-hint {
+    display: block;
+    margin: -8px 0 16px;
     color: var(--muted);
     font-size: 11px;
-}
-
-.live-pairing-method:disabled label {
-    opacity: .6;
-    cursor: not-allowed;
+    text-align: center;
 }
 
 .live-manual-panel {
@@ -1895,17 +1955,21 @@ select:focus {
     }
 
     .live-sync {
-        align-items: flex-start;
-        flex-direction: column;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas:
+            "actions disconnect"
+            "pairing pairing"
+            "status status";
+        align-items: center;
     }
 
     .live-sync-actions {
-        width: 100%;
-        flex-direction: column;
+        width: auto;
+        flex-direction: row;
     }
 
     .live-sync .action-button.secondary {
-        width: 100%;
+        width: auto;
         justify-content: center;
         white-space: normal;
     }
