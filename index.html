@@ -248,13 +248,13 @@
                     </div>
                     <fieldset id="live-pairing-method" class="live-pairing-method" data-mode="qr">
                         <legend>Pairing method</legend>
-                        <label>
-                            <input type="radio" name="live-pairing-method" value="qr" checked>
-                            <span>QR</span>
+                        <label title="QR code">
+                            <input type="radio" name="live-pairing-method" value="qr" aria-label="QR code" checked>
+                            <span class="material-symbols-outlined" aria-hidden="true">qr_code_2</span>
                         </label>
-                        <label>
-                            <input type="radio" name="live-pairing-method" value="manual">
-                            <span>Copy/paste</span>
+                        <label title="Copy and paste">
+                            <input type="radio" name="live-pairing-method" value="manual" aria-label="Copy and paste">
+                            <span class="material-symbols-outlined" aria-hidden="true">content_paste</span>
                         </label>
                     </fieldset>
                     <button id="disconnect-webrtc" class="action-button secondary" type="button" disabled>
