@@ -6,6 +6,7 @@ import { packInspectionStatuses, unpackInspectionStatuses } from "../lib/inspect
 import { createPermissiveLiveSnapshot } from "../lib/liveSyncPayload";
 
 let syncStream: MediaStream | null = null;
+let syncCameraRequestId = 0;
 let scanLoopActive = false;
 let liveScanLoopActive = false;
 let liveScanRunner: (() => void) | null = null;
@@ -90,6 +91,7 @@ function announcePermissiveLiveAccess(): void {
 }
 
 function stopSyncCamera(): void {
+    syncCameraRequestId += 1;
     scanLoopActive = false;
     liveScanLoopActive = false;
     syncStream?.getTracks().forEach((track) => track.stop());
@@ -144,6 +146,7 @@ async function startSyncCamera(
     live: boolean = false,
 ): Promise<void> {
     stopSyncCamera();
+    const requestId = syncCameraRequestId;
     try {
         if (!navigator.mediaDevices?.getUserMedia) {
             throw new Error("Camera access is not available in this browser or page context.");
@@ -154,9 +157,15 @@ async function startSyncCamera(
         };
         if (deviceId) videoConstraints.deviceId = { exact: deviceId };
         else videoConstraints.facingMode = { ideal: "environment" };
-        syncStream = await navigator.mediaDevices.getUserMedia({
+        const acquiredStream = await navigator.mediaDevices.getUserMedia({
             video: videoConstraints,
         });
+        if (requestId !== syncCameraRequestId
+            || (live && (!core.liveSyncDialog.open || livePairingMethod !== "qr"))) {
+            acquiredStream.getTracks().forEach((track) => track.stop());
+            return;
+        }
+        syncStream = acquiredStream;
         const activeStream = syncStream;
         activeStream.getVideoTracks()[0]?.addEventListener("ended", () => {
             if (syncStream !== activeStream) return;
@@ -167,6 +176,7 @@ async function startSyncCamera(
         });
         video.srcObject = syncStream;
         await video.play();
+        if (requestId !== syncCameraRequestId) return;
         let devices: MediaDeviceInfo[] = [];
         try {
             devices = (await navigator.mediaDevices.enumerateDevices())
@@ -174,6 +184,7 @@ async function startSyncCamera(
         } catch (enumerateError) {
             console.warn("Available cameras could not be listed.", enumerateError);
         }
+        if (requestId !== syncCameraRequestId) return;
         const selectedId = syncStream.getVideoTracks()[0]?.getSettings().deviceId || deviceId || "";
         select.replaceChildren(...devices.map((device, index) => {
             const option = new Option(device.label || `Camera ${index + 1}`, device.deviceId);
@@ -184,6 +195,7 @@ async function startSyncCamera(
         if (live) liveScanLoopActive = true;
         else scanLoopActive = true;
     } catch (cameraError) {
+        if (requestId !== syncCameraRequestId) return;
         stopSyncCamera();
         video.hidden = true;
         resetFailedLiveJoin();
@@ -407,19 +419,59 @@ function setLiveSyncStatus(message: string, connected: boolean = false): void {
 
 function updateLivePairingPresentation(): void {
     const manual = livePairingMethod === "manual";
-    core.livePairingMethod.disabled = liveRole !== null;
     core.livePairingMethod.dataset.mode = livePairingMethod;
+    const signal = liveRole === LiveSyncRole.HOST
+        ? core.liveHostOfferText.value
+        : liveRole === LiveSyncRole.CLIENT
+            ? core.liveClientAnswerText.value
+            : "";
     core.liveQrPanel.hidden = liveRole === null || manual;
     core.liveScannerPanel.hidden = liveRole === null || manual;
     core.liveManualPanel.hidden = liveRole === null || !manual;
-    if (manual) {
-        core.liveSyncCanvas.hidden = true;
-        core.liveSyncVideo.hidden = true;
+    core.liveSyncCanvas.hidden = manual || !signal;
+    core.liveSyncVideo.hidden = manual || liveRole === null;
+    if (liveRole === LiveSyncRole.HOST) {
+        core.liveRoleHelp.textContent = manual
+            ? "Copy this offer to the guest. Paste the guest's answer here after they reply."
+            : "Connect the guest device to this device's hotspot, then scan this QR code with the guest device.";
+        core.regenerateLiveQrButton.setAttribute(
+            "aria-label",
+            manual ? "Generate a new offer" : "Generate new QR code",
+        );
+        core.regenerateLiveQrButton.title = manual ? "Generate a new offer" : "Generate new QR code";
+    } else if (liveRole === LiveSyncRole.CLIENT) {
+        core.liveRoleHelp.textContent = manual
+            ? "Paste the host's offer below. Copy the generated answer back to the host."
+            : "Keep this scanner open. After the host offer is scanned, show the answer QR code to the host.";
     }
     core.liveHostOfferWrap.hidden = !manual || liveRole !== LiveSyncRole.HOST || !core.liveHostOfferText.value;
     core.liveHostAnswerForm.hidden = !manual || liveRole !== LiveSyncRole.HOST || !core.liveHostOfferText.value;
     core.liveClientOfferForm.hidden = !manual || liveRole !== LiveSyncRole.CLIENT || Boolean(core.liveClientAnswerText.value);
     core.liveClientAnswerWrap.hidden = !manual || liveRole !== LiveSyncRole.CLIENT || !core.liveClientAnswerText.value;
+}
+
+async function applyLivePairingMethod(): Promise<void> {
+    updateLivePairingPresentation();
+    if (liveRole === null) return;
+    if (livePairingMethod === "manual") {
+        stopSyncCamera();
+        updateLivePairingPresentation();
+        return;
+    }
+
+    const signal = liveRole === LiveSyncRole.HOST
+        ? core.liveHostOfferText.value
+        : core.liveClientAnswerText.value;
+    if (signal) {
+        await QRCode.toCanvas(core.liveSyncCanvas, signal, {
+            errorCorrectionLevel: "L",
+            margin: 2,
+            width: 420,
+        });
+    }
+    if (!core.liveSyncDialog.open || !liveScanRunner || (liveScanLoopActive && syncStream !== null)) return;
+    await startSyncCamera(undefined, core.liveSyncVideo, core.liveCameraSelect, core.liveCameraSelectWrap, true);
+    liveScanRunner();
 }
 
 function getCompressionStreamConstructor(): core.CompressionStreamConstructor | undefined {
@@ -793,16 +845,7 @@ async function createLiveHostOffer(): Promise<void> {
     const compressed = await compressLiveQrPayload(payload);
     if (compressed.prefix !== "gzip") throw new Error("Gzip QR compression is required for live sync.");
     const offerSignal = liveOfferCompressedPrefix + compressed.value;
-    if (livePairingMethod === "qr") {
-        core.liveSyncCanvas.hidden = false;
-        await QRCode.toCanvas(core.liveSyncCanvas, offerSignal, {
-            errorCorrectionLevel: "L",
-            margin: 2,
-            width: 420,
-        });
-    } else {
-        core.liveHostOfferText.value = offerSignal;
-    }
+    core.liveHostOfferText.value = offerSignal;
     updateLivePairingPresentation();
     const connectedDevices = getOpenHostChannelCount();
     core.liveSyncMessage.textContent = connectedDevices
@@ -818,6 +861,7 @@ async function createLiveHostOffer(): Promise<void> {
             : "Live host offer ready",
         connectedDevices > 0,
     );
+    await applyLivePairingMethod();
 }
 
 async function joinLiveHostOffer(raw: string, compressed: boolean = false): Promise<void> {
@@ -915,16 +959,7 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
     const compressedAnswer = await compressLiveQrPayload(answer);
     if (compressedAnswer.prefix !== "gzip") throw new Error("Gzip QR compression is required for live sync.");
     const answerSignal = liveAnswerCompressedPrefix + compressedAnswer.value;
-    if (livePairingMethod === "qr") {
-        core.liveSyncCanvas.hidden = false;
-        await QRCode.toCanvas(core.liveSyncCanvas, answerSignal, {
-            errorCorrectionLevel: "L",
-            margin: 2,
-            width: 420,
-        });
-    } else {
-        core.liveClientAnswerText.value = answerSignal;
-    }
+    core.liveClientAnswerText.value = answerSignal;
     updateLivePairingPresentation();
     core.liveSyncMessage.textContent = livePairingMethod === "qr"
         ? "Live-sync answer ready. Let the host scan this QR code."
@@ -932,6 +967,7 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
     showLiveSyncSuccess(livePairingMethod === "qr"
         ? "Host offer scanned successfully. Show this answer QR to the host."
         : "Host offer accepted. Copy this answer to the host.");
+    await applyLivePairingMethod();
 }
 
 async function acceptLiveHostAnswer(raw: string, compressed: boolean = false): Promise<void> {
@@ -1263,14 +1299,7 @@ async function applySyncPayload(
 }
 
 core.hostWebRTCButton.addEventListener("click", () => {
-    void (async () => {
-        if (livePairingMethod === "qr") {
-            await startSyncCamera(undefined, core.liveSyncVideo, core.liveCameraSelect, core.liveCameraSelectWrap, true);
-            core.liveSyncVideo.hidden = false;
-        }
-        await createLiveHostOffer();
-        if (livePairingMethod === "qr") liveScanRunner?.();
-    })().catch((liveError) => {
+    void createLiveHostOffer().catch((liveError) => {
         setLiveSyncStatus("Live sync could not start");
         core.showErrorPopup(liveError instanceof Error ? liveError.message : String(liveError));
     });
@@ -1283,9 +1312,6 @@ core.joinWebRTCButton.addEventListener("click", () => {
     core.liveRoleInstructions.hidden = false;
     core.regenerateLiveQrButton.hidden = true;
     core.liveRoleTitle.textContent = "Guest instructions";
-    core.liveRoleHelp.textContent = livePairingMethod === "qr"
-        ? "Connect to the host device's hotspot, then scan the host QR code."
-        : "Paste the host's offer below, then copy the generated answer back to the host.";
     updateLivePairingPresentation();
     if (livePairingMethod === "manual") {
         setLiveSyncStatus("Paste the host's WebRTC offer");
@@ -1294,19 +1320,18 @@ core.joinWebRTCButton.addEventListener("click", () => {
     }
     setLiveSyncStatus("Scan a host live-sync QR code");
     core.liveSyncMessage.textContent = "Scanning for a host live-sync offer.";
-    core.liveSyncVideo.hidden = false;
-    void startSyncCamera(undefined, core.liveSyncVideo, core.liveCameraSelect, core.liveCameraSelectWrap, true)
-        .then(() => liveScanRunner?.())
-        .catch((liveError) => {
-            resetFailedLiveJoin();
-            core.showErrorPopup(liveError instanceof Error ? liveError.message : String(liveError));
-        });
+    void applyLivePairingMethod().catch((liveError) => {
+        resetFailedLiveJoin();
+        core.showErrorPopup(liveError instanceof Error ? liveError.message : String(liveError));
+    });
 });
 core.livePairingMethodInputs.forEach((input) => {
     input.addEventListener("change", () => {
         if (!input.checked) return;
         livePairingMethod = input.value === "manual" ? "manual" : "qr";
-        updateLivePairingPresentation();
+        void applyLivePairingMethod().catch((syncError) => {
+            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+        });
     });
 });
 core.liveClientOfferForm.addEventListener("submit", (event) => {
@@ -1439,6 +1464,7 @@ async function openLiveSync(): Promise<void> {
             stopAfterScanError(core.liveSyncVideo, scanError);
             return;
         }
+        if (!liveScanLoopActive || livePairingMethod !== "qr") return;
         if (rawValue) {
             const now = Date.now();
             if (rawValue !== lastScannedPayload || now - lastScannedAt > 1500) {
@@ -1454,10 +1480,7 @@ async function openLiveSync(): Promise<void> {
         requestAnimationFrame(() => { void scan(); });
     };
     liveScanRunner = () => { void scan(); };
-    if (liveRole !== null && livePairingMethod === "qr") {
-        await startSyncCamera(undefined, core.liveSyncVideo, core.liveCameraSelect, core.liveCameraSelectWrap, true);
-        liveScanRunner();
-    }
+    await applyLivePairingMethod();
 }
 
 core.chooseQrSyncButton.addEventListener("click", () => {
