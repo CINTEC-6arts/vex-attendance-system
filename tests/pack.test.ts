@@ -2,11 +2,11 @@ import { expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { decryptFile } from "./cryptHelper";
-import { parseCSVRows } from "./csv";
-import { pack } from "./pack";
+import { decryptFile } from "../lib/cryptHelper";
+import { parseCSVRows } from "../lib/csv";
+import { pack } from "../lib/pack";
 import { loadPackedEvent } from "../src/packedData";
-import { extractTarGz } from "./zipHelper";
+import { extractTarGz } from "../lib/zipHelper";
 
 test("archive fetches are versioned by their digest", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "vex-archive-cache-test-"));

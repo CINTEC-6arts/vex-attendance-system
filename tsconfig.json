@@ -20,5 +20,6 @@
         "lib/**/*.ts",
         "scripts/**/*.ts",
         "src/**/*.ts",
+        "tests/**/*.ts",
     ]
 }

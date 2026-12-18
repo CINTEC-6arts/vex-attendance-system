@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { getActiveStudents, removedStudentKey } from "./removedStudents";
+import { getActiveStudents, removedStudentKey } from "../lib/removedStudents";
 
 test("active student filtering excludes only removed students in this event", () => {
     const students = [

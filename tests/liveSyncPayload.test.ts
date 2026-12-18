@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createPermissiveLiveSnapshot } from "./liveSyncPayload";
+import { createPermissiveLiveSnapshot } from "../lib/liveSyncPayload";
 import type { SyncPayload } from "../src/core";
 
 test("permissive live snapshots retain inspection data and exclude confidential fields", () => {

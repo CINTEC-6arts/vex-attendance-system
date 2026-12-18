@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mergeNoteEntries, type NoteEntry } from "./notes";
+import { mergeNoteEntries, type NoteEntry } from "../lib/notes";
 
 const makeNote = (overrides: Partial<NoteEntry> = {}): NoteEntry => ({
     eventId: "event-1",

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createChangelogCsv, createChangelogEntry } from "./changelog";
+import { createChangelogCsv, createChangelogEntry } from "../lib/changelog";
 import { unzipSync, zipSync } from "fflate";
 
 test("changelog entries export as escaped CSV with timestamps and change sources", () => {

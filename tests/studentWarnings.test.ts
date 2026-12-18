@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { getStudentWarnings } from "./studentWarnings";
+import { getStudentWarnings } from "../lib/studentWarnings";
 
 test("false flags warn for overage and missing submissions", () => {
     expect(getStudentWarnings({
