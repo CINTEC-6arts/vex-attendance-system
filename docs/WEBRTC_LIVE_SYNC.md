@@ -10,15 +10,15 @@ The existing QR snapshot format remains the fallback.
 
 1. Open **Sync attendance and notes** or **Sync inspection statuses and team
    notes**, then choose **WebRTC Live Sync** on every device.
-2. On the host, connect guest devices to the host device's hotspot and press
+2. Select **QR code** or **Copy and paste** as the pairing method on both
+   devices. Copy-and-paste mode uses the same compressed text signals as QR
+   mode; it does not change QR Snapshot Sync.
+3. On the host, connect guest devices to the host device's hotspot and press
    **Host**. The host must use confidential access.
-3. The host shows its QR code and scanner side by side. A guest device points
-   its camera at the host QR code.
-4. The host QR contains an offer and a session identifier.
-5. The guest presses **Guest**, scans the host QR, and then displays an answer
-   QR.
-6. The host scans the answer QR. A guest may use confidential or permissive
-   access.
+4. In QR mode, the host displays its offer QR and scanner; the guest scans it,
+   then shows an answer QR for the host to scan. In copy-and-paste mode, the
+   host copies its offer to the guest and pastes the guest's answer.
+5. A guest may use confidential or permissive access.
 
 Repeat the pairing sequence once for each joining device. The host does not
 need to create a peer connection to a phone before the phone is on the same
