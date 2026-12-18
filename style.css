@@ -1212,15 +1212,19 @@ select:focus {
     margin: 3px 0 18px;
 }
 
+#live-sync-dialog .sync-header .status {
+    margin-bottom: 10px;
+}
+
 .live-sync {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     grid-template-areas:
         "actions pairing disconnect"
-        "status status status";
+        "meta meta meta";
     align-items: center;
-    gap: 10px 12px;
-    margin: 4px 0 16px;
+    gap: 8px 12px;
+    margin: 0 0 10px;
 }
 
 .live-sync-actions {
@@ -1246,9 +1250,17 @@ select:focus {
 }
 
 .live-sync .status {
-    grid-area: status;
     color: var(--muted);
     font-size: 12px;
+}
+
+.live-sync-meta {
+    grid-area: meta;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
 }
 
 .live-sync .status.connected {
@@ -1256,8 +1268,8 @@ select:focus {
 }
 
 .live-role-instructions {
-    margin: 4px 0 16px;
-    padding: 12px 14px;
+    margin: 0 0 8px;
+    padding: 10px 12px;
     border: 1px solid var(--line-strong);
     border-radius: 10px;
     background: var(--surface-panel);
@@ -1372,16 +1384,16 @@ select:focus {
 
 .live-pairing-hint {
     display: block;
-    margin: -8px 0 16px;
+    margin: 0;
     color: var(--muted);
     font-size: 11px;
-    text-align: center;
+    text-align: right;
 }
 
 .live-manual-panel {
     display: grid;
-    gap: 12px;
-    margin-top: 16px;
+    gap: 8px;
+    margin-top: 0;
 }
 
 .live-manual-panel[hidden],
@@ -1393,9 +1405,9 @@ select:focus {
 .live-manual-output,
 .live-manual-form {
     display: grid;
-    gap: 9px;
+    gap: 8px;
     min-width: 0;
-    padding: 14px;
+    padding: 10px 12px;
     border: 1px solid var(--line-muted);
     border-radius: 12px;
     background: var(--surface-panel);
@@ -1983,13 +1995,23 @@ select:focus {
         grid-template-areas:
             "actions disconnect"
             "pairing pairing"
-            "status status";
+            "meta meta";
         align-items: center;
     }
 
     .live-sync-actions {
         width: auto;
         flex-direction: row;
+    }
+
+    .live-sync-meta {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 3px;
+    }
+
+    .live-pairing-hint {
+        text-align: left;
     }
 
     .live-sync .action-button.secondary {
