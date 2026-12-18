@@ -1258,32 +1258,11 @@ select:focus {
     grid-area: meta;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
     min-width: 0;
 }
 
 .live-sync .status.connected {
     color: var(--success);
-}
-
-.live-role-instructions {
-    margin: 0 0 8px;
-    padding: 10px 12px;
-    border: 1px solid var(--line-strong);
-    border-radius: 10px;
-    background: var(--surface-panel);
-}
-
-.live-role-instructions strong {
-    display: block;
-    margin-bottom: 3px;
-    color: var(--ink);
-}
-
-.live-role-instructions p {
-    color: var(--muted);
-    font-size: 13px;
 }
 
 .live-pairing-method {
@@ -1382,18 +1361,15 @@ select:focus {
     opacity: .6;
 }
 
-.live-pairing-hint {
-    display: block;
-    margin: 0;
-    color: var(--muted);
-    font-size: 11px;
-    text-align: right;
-}
-
 .live-manual-panel {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 8px;
     margin-top: 0;
+}
+
+.live-manual-panel[data-layout="split"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .live-manual-panel[hidden],
@@ -2002,16 +1978,6 @@ select:focus {
     .live-sync-actions {
         width: auto;
         flex-direction: row;
-    }
-
-    .live-sync-meta {
-        align-items: flex-start;
-        flex-direction: column;
-        gap: 3px;
-    }
-
-    .live-pairing-hint {
-        text-align: left;
     }
 
     .live-sync .action-button.secondary {
@@ -3016,6 +2982,10 @@ mark {
 }
 
 @media (max-width: 650px) {
+    .live-manual-panel[data-layout="split"] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
     .organisation-heading {
         flex-wrap: wrap;
         row-gap: 4px;

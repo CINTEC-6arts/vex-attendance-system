@@ -106,7 +106,6 @@ function resetFailedLiveJoin(): void {
     core.hostWebRTCButton.disabled = false;
     core.joinWebRTCButton.disabled = false;
     core.disconnectWebRTCButton.disabled = true;
-    core.liveRoleInstructions.hidden = true;
     core.liveQrPanel.hidden = true;
     core.liveScannerPanel.hidden = true;
     core.liveSyncCanvas.hidden = true;
@@ -270,7 +269,6 @@ function disconnectLiveSync(): void {
     setLiveSyncIndicator(false, "Live sync inactive");
     setLiveSyncStatus("Live sync is disconnected");
     core.liveSyncCanvas.hidden = true;
-    core.liveRoleInstructions.hidden = true;
     core.liveQrPanel.hidden = true;
     core.liveScannerPanel.hidden = true;
     core.liveSyncVideo.hidden = true;
@@ -428,21 +426,19 @@ function updateLivePairingPresentation(): void {
     core.liveQrPanel.hidden = liveRole === null || manual;
     core.liveScannerPanel.hidden = liveRole === null || manual;
     core.liveManualPanel.hidden = liveRole === null || !manual;
+    core.liveManualPanel.dataset.layout = manual
+        && liveRole === LiveSyncRole.HOST
+        && Boolean(core.liveHostOfferText.value)
+        ? "split"
+        : "single";
     core.liveSyncCanvas.hidden = manual || !signal;
     core.liveSyncVideo.hidden = manual || liveRole === null;
     if (liveRole === LiveSyncRole.HOST) {
-        core.liveRoleHelp.textContent = manual
-            ? "Copy this offer to the guest. Paste the guest's answer here after they reply."
-            : "Connect the guest device to this device's hotspot, then scan this QR code with the guest device.";
         core.regenerateLiveQrButton.setAttribute(
             "aria-label",
             manual ? "Generate a new offer" : "Generate new QR code",
         );
         core.regenerateLiveQrButton.title = manual ? "Generate a new offer" : "Generate new QR code";
-    } else if (liveRole === LiveSyncRole.CLIENT) {
-        core.liveRoleHelp.textContent = manual
-            ? "Paste the host's offer below. Copy the generated answer back to the host."
-            : "Keep this scanner open. After the host offer is scanned, show the answer QR code to the host.";
     }
     core.liveHostOfferWrap.hidden = !manual || liveRole !== LiveSyncRole.HOST || !core.liveHostOfferText.value;
     core.liveHostAnswerForm.hidden = !manual || liveRole !== LiveSyncRole.HOST || !core.liveHostOfferText.value;
@@ -803,13 +799,8 @@ async function createLiveHostOffer(): Promise<void> {
     core.hostWebRTCButton.disabled = true;
     core.joinWebRTCButton.disabled = true;
     core.disconnectWebRTCButton.disabled = false;
-    core.liveRoleInstructions.hidden = false;
     updateLivePairingPresentation();
     core.regenerateLiveQrButton.hidden = false;
-    core.liveRoleTitle.textContent = "Host instructions";
-    core.liveRoleHelp.textContent = livePairingMethod === "qr"
-        ? "Connect the guest device to this device's hotspot, then scan this QR code with the guest device."
-        : "Copy this offer to the guest. Paste the guest's answer here after they reply.";
     core.regenerateLiveQrButton.setAttribute(
         "aria-label",
         livePairingMethod === "qr" ? "Generate new QR code" : "Generate a new offer",
@@ -892,13 +883,8 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
     core.hostWebRTCButton.disabled = true;
     core.joinWebRTCButton.disabled = true;
     core.disconnectWebRTCButton.disabled = false;
-    core.liveRoleInstructions.hidden = false;
     updateLivePairingPresentation();
     core.regenerateLiveQrButton.hidden = true;
-    core.liveRoleTitle.textContent = "Guest instructions";
-    core.liveRoleHelp.textContent = livePairingMethod === "qr"
-        ? "Keep this scanner open. After the host offer is scanned, show the answer QR code to the host."
-        : "Paste the host's offer below. Copy the generated answer back to the host.";
     clientPeer?.close();
     clientPeer = new RTCPeerConnection();
     getLivePeerRole(clientPeer);
@@ -1309,9 +1295,7 @@ core.joinWebRTCButton.addEventListener("click", () => {
     core.hostWebRTCButton.disabled = true;
     core.joinWebRTCButton.disabled = true;
     core.disconnectWebRTCButton.disabled = false;
-    core.liveRoleInstructions.hidden = false;
     core.regenerateLiveQrButton.hidden = true;
-    core.liveRoleTitle.textContent = "Guest instructions";
     updateLivePairingPresentation();
     if (livePairingMethod === "manual") {
         setLiveSyncStatus("Paste the host's WebRTC offer");
@@ -1428,16 +1412,7 @@ async function openLiveSync(): Promise<void> {
         core.liveSyncCanvas.hidden = false;
         core.liveSyncVideo.hidden = false;
         core.liveSyncMessage.textContent = core.liveSyncStatus.textContent;
-        core.liveRoleInstructions.hidden = false;
         core.regenerateLiveQrButton.hidden = !isHost;
-        core.liveRoleTitle.textContent = isHost ? "Host instructions" : "Guest instructions";
-        core.liveRoleHelp.textContent = livePairingMethod === "qr"
-            ? isHost
-                ? "Connect the guest device to this device's hotspot, then scan this QR code with the guest device."
-                : "Keep this scanner open. After the host offer is scanned, show the answer QR code to the host."
-            : isHost
-                ? "Copy this offer to the guest. Paste the guest's answer here after they reply."
-                : "Paste the host's offer below. Copy the generated answer back to the host.";
         core.regenerateLiveQrButton.setAttribute(
             "aria-label",
             livePairingMethod === "qr" ? "Generate new QR code" : "Generate a new offer",
