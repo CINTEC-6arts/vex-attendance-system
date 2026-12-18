@@ -1,0 +1,49 @@
+import { expect, test } from "bun:test";
+import { getLiveSyncDataTier, type LivePeerSyncState } from "../lib/liveSyncState";
+
+function state(
+    accessLevel: LivePeerSyncState["accessLevel"],
+    datasetHash: string | null = null,
+    inspectionHash: string | null = null,
+    eventId: string | null = "event-1",
+): LivePeerSyncState {
+    return { v: 1, eventId, accessLevel, datasetHash, inspectionHash };
+}
+
+test("live connection needs a selected event and access state before syncing", () => {
+    expect(getLiveSyncDataTier(state(null), state("confidential", "full", "inspection"))).toBeNull();
+    expect(getLiveSyncDataTier(
+        state("confidential", "full", "inspection", null),
+        state("confidential", "full", "inspection"),
+    )).toBeNull();
+});
+
+test("confidential snapshots require matching event and full-data fingerprints", () => {
+    expect(getLiveSyncDataTier(
+        state("confidential", "full-a", "inspection"),
+        state("confidential", "full-a", "inspection"),
+    )).toBe("confidential");
+    expect(getLiveSyncDataTier(
+        state("confidential", "full-a", "inspection"),
+        state("confidential", "full-b", "inspection"),
+    )).toBe("permissive");
+    expect(getLiveSyncDataTier(
+        state("confidential", "full-a", "inspection-a"),
+        state("confidential", "full-b", "inspection-b"),
+    )).toBeNull();
+    expect(getLiveSyncDataTier(
+        state("confidential", "full-a", "inspection", "event-1"),
+        state("confidential", "full-a", "inspection", "event-2"),
+    )).toBeNull();
+});
+
+test("mixed access syncs only matching inspection data", () => {
+    expect(getLiveSyncDataTier(
+        state("confidential", "full-a", "inspection"),
+        state("permissive", null, "inspection"),
+    )).toBe("permissive");
+    expect(getLiveSyncDataTier(
+        state("confidential", "full-a", "inspection-a"),
+        state("permissive", null, "inspection-b"),
+    )).toBeNull();
+});

@@ -273,21 +273,29 @@ function parseInspectionCSV(text: string): core.InspectionTeam[] {
     return [...teams.values()];
 }
 
+function broadcastLiveSyncState(): void {
+    void core.broadcastLiveSnapshotCallback().catch((syncError) => {
+        core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+    });
+}
+
 function updateAccessControls(): void {
     const confidential = core.state.accessLevel === "confidential";
     const event = packedEvents.get(core.state.eventId);
-    if (!core.state.accessLevel) core.closeAttendanceSyncCallback();
     document.querySelectorAll<HTMLElement>("[data-confidential-only]").forEach((element) => {
         element.hidden = !confidential;
     });
-    core.syncAttendanceButton.hidden = !core.state.accessLevel;
-    const syncLabel = confidential
-        ? "Sync attendance and notes"
-        : "Sync inspection statuses and team notes";
+    core.syncAttendanceButton.hidden = false;
+    const syncLabel = !core.state.accessLevel
+        ? "Open sync methods"
+        : confidential
+            ? "Sync attendance and notes"
+            : "Sync inspection statuses and team notes";
     core.syncAttendanceButton.setAttribute("aria-label", syncLabel);
     core.syncAttendanceButton.title = syncLabel;
-    core.chooseLiveSyncButton.hidden = !core.state.accessLevel;
-    core.hostWebRTCButton.hidden = !confidential;
+    core.chooseLiveSyncButton.hidden = false;
+    core.chooseQrSyncButton.hidden = !core.state.accessLevel;
+    core.hostWebRTCButton.hidden = false;
     core.retryConfidentialAccessButton.hidden = !event?.access.permissive
         || (core.state.accessLevel === "permissive" && confidentialRetryUsed)
         || !core.state.accessLevel;
@@ -1064,6 +1072,7 @@ export async function switchEvent(eventId: string) {
     core.state.records = [];
     core.state.teams = [];
     updateAccessControls();
+    broadcastLiveSyncState();
     if (eventId) {
         core.eventFilter.querySelector('option[value=""]')?.remove();
     }
@@ -1081,6 +1090,7 @@ export async function switchEvent(eventId: string) {
     core.statusElement.textContent = "Loading event records...";
     try {
         await loadEventData();
+        broadcastLiveSyncState();
         populateTeams();
         core.statusElement.textContent = core.state.accessLevel === "permissive"
             ? `${core.state.teams.length} teams available for inspection`
@@ -1091,6 +1101,7 @@ export async function switchEvent(eventId: string) {
         core.state.records = [];
         core.state.teams = [];
         updateAccessControls();
+        broadcastLiveSyncState();
         populateTeams();
         render();
         core.loadingProgress.hidden = true;
@@ -1135,7 +1146,7 @@ export async function retryConfidentialAccess(): Promise<void> {
         populateTeams();
         core.statusElement.textContent = `${core.state.teams.length} teams available for inspection`;
         render();
-        void core.broadcastLiveSnapshotCallback();
+        broadcastLiveSyncState();
         return;
     }
     if (core.state.accessLevel !== "permissive" || confidentialRetryUsed) return;
@@ -1143,6 +1154,7 @@ export async function retryConfidentialAccess(): Promise<void> {
     try {
         await loadEventData("confidential");
         confidentialRetryUsed = true;
+        broadcastLiveSyncState();
         populateTeams();
         core.statusElement.textContent = `${core.state.records.length} total entries`;
         render();
@@ -1153,6 +1165,7 @@ export async function retryConfidentialAccess(): Promise<void> {
         core.state.records = [];
         core.state.teams = inspectionTeams;
         updateAccessControls();
+        broadcastLiveSyncState();
         populateTeams();
         render();
         core.loadingProgress.hidden = true;

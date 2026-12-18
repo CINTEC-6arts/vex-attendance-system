@@ -90,18 +90,12 @@ export type ParsedSyncPayload = {
 export type LiveOfferPayload = {
     t: "webrtc-offer";
     v: 1;
-    e: string;
-    h: string;
-    ih?: string;
     session: string;
     sdp: RTCSessionDescriptionInit;
 };
 export type LiveAnswerPayload = {
     t: "webrtc-answer";
     v: 1;
-    e: string;
-    h: string;
-    m?: AccessLevel;
     session: string;
     sdp: RTCSessionDescriptionInit;
 };
@@ -148,10 +142,6 @@ export const state = {
     deviceId: localStorage.getItem("attendance-device-id") || crypto.randomUUID(),
 };
 localStorage.setItem("attendance-device-id", state.deviceId);
-export let closeAttendanceSyncCallback: () => void = () => { };
-export const setCloseAttendanceSyncCallback = (callback: () => void): void => {
-    closeAttendanceSyncCallback = callback;
-};
 export const searchInput = query<HTMLInputElement>("#search");
 export const clearButton = query<HTMLButtonElement>("#clear");
 export const eventFilter = query<HTMLSelectElement>("#event-filter");

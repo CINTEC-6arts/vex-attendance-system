@@ -1,117 +1,81 @@
 # Browser-only WebRTC live sync
 
-This implementation uses a one-laptop-to-many-devices star. The Windows
-laptop or other selected browser acts as the live-sync host. Phones and
-Windows clients join it over local WebRTC data channels.
-
-The existing QR snapshot format remains the fallback.
+WebRTC pairing is independent of the selected event and access level. A host
+and guests can establish a direct connection first; event data is exchanged
+only after both devices select compatible data. The existing QR Snapshot Sync
+format remains unchanged.
 
 ## Pairing
 
-1. Open **Sync attendance and notes** or **Sync inspection statuses and team
-   notes**, then choose **WebRTC Live Sync** on every device.
-2. Select **QR code** or **Copy and paste** as the pairing method on both
-   devices. Copy-and-paste mode uses the same compressed text signals as QR
-   mode; it does not change QR Snapshot Sync.
-3. On the host, connect guest devices to the host device's hotspot and press
-   **Host**. The host must use confidential access.
-4. In QR mode, the host displays its offer QR and scanner; the guest scans it,
-   then shows an answer QR for the host to scan. In copy-and-paste mode, the
-   host copies its offer to the guest and pastes the guest's answer.
-5. A guest may use confidential or permissive access.
+1. Open **Sync methods**, then choose **WebRTC Live Sync** on each device.
+   This is available before an event is selected or unlocked.
+2. Connect devices to the same local network or hotspot.
+3. Choose **QR** or **Copy and paste** on both devices. Both methods transfer
+   the same WebRTC offer and answer.
+4. On the host, press **Host** and transfer its offer to the guest. The guest
+   accepts the offer and returns an answer; the host applies that answer.
+5. Once connected, select the same event on both devices. Sync begins when the
+   event and the fingerprint for an allowed data tier match.
 
-Repeat the pairing sequence once for each joining device. The host does not
-need to create a peer connection to a phone before the phone is on the same
-local network or hotspot.
-
-After a guest connects, the host automatically generates a fresh pairing QR for
-the next device. The host can also generate a new pairing QR manually without
-disconnecting existing guests. Closing the live-sync popup stops camera
-scanning but keeps live connections running. Reopen **WebRTC Live Sync** to
-resume scanning. Use **Disconnect** to close all live connections from the
+Repeat pairing once for each guest. After a guest connects, the host
+automatically prepares another offer. Closing the live-sync dialog leaves
+connections running; use **Disconnect** to close all live connections on the
 current device.
+
+Changing or clearing an event keeps the connection open. Snapshots pause until
+both devices have selected the same event and their data fingerprints match.
+The devices exchange event ID, access level, and applicable fingerprints only
+after the data channel opens.
 
 ## Signalling payloads
 
-Offer:
+Offers and answers contain only a type marker, session ID, and WebRTC SDP.
+They do not require or include event IDs, access levels, or dataset
+fingerprints. New signals are compressed for QR display and copy-and-paste.
 
 ```json
 {
   "t": "webrtc-offer",
   "v": 1,
-  "e": "event-id",
-  "h": "data.csv fingerprint",
-  "ih": "inspection data fingerprint",
   "session": "random-session-id",
   "sdp": {}
 }
 ```
-
-Answer:
 
 ```json
 {
   "t": "webrtc-answer",
   "v": 1,
-  "e": "event-id",
-  "h": "fingerprint for the guest's access tier",
-  "m": "confidential or permissive",
   "session": "random-session-id",
   "sdp": {}
 }
 ```
 
-The QR payload prefixes identify each message:
+## Data compatibility and privacy
 
-- `vex-offer:`
-- `vex-answer:`
+Connected peers announce their current event, access tier, and applicable
+dataset fingerprints using `vex-state:` messages. Snapshots use the existing
+`SyncPayload` format with the `vex-sync:` prefix and are sent only when peers
+select the same event and have compatible fingerprints.
 
-SDP candidates are included after ICE gathering completes, so no STUN or
-TURN service is required on a private hotspot or LAN.
+Matching confidential access and full-data fingerprints permit attendance,
+inspection, and note sync. Otherwise, matching inspection fingerprints permit
+inspection-status and team-note sync only. Permissive snapshots exclude
+attendance statuses, removed-student state, and student notes. Incompatible
+events or fingerprints pause data sync without disconnecting the peers.
 
-The host offer includes both the full-data fingerprint (`h`) and the
-inspection-only fingerprint (`ih`). The guest answer identifies its access
-tier; permissive guests use the inspection-only fingerprint.
+The host receives guest snapshots and broadcasts its local snapshot to open
+peer channels. Incoming live snapshots continue through the existing conflict
+review flow.
 
-## Attendance messages
+## Keep-alive and offline behaviour
 
-Connected data channels use the existing packed `SyncPayload` format, prefixed
-with `vex-sync:`:
-
-```text
-vex-sync:<existing JSON snapshot>
-```
-
-Attendance, inspection, and team-note changes are queued and sent as complete
-snapshots. Snapshots use the existing event ID and the fingerprint for the
-recipient's access tier. Incoming live snapshots pass through the existing
-conflict-review flow.
-
-The host currently receives client snapshots and broadcasts its local snapshot
-to open peer channels. A client does not directly broadcast to other clients.
-Confidential guests receive the full snapshot. Permissive guests receive a
-projected snapshot containing inspection statuses and team notes only; it
-excludes attendance statuses, removed-student state, and student notes. A
-confidential guest that switches to permissive access remains connected and
-notifies the host to limit subsequent snapshots. Switching back to confidential
-access requires disconnecting and joining again.
-
-## Keep-alive
-
-Each guest sends a small heartbeat every 30 seconds. If the hub receives no
+Each guest sends a small heartbeat every 30 seconds. If the host receives no
 heartbeat or response for 60 seconds, it probes that guest and retries once
 after 15 seconds. If neither probe receives a response within its 15-second
-window, the hub closes only that guest's connection. Since the hub checks every
-5 seconds, a silent peer is removed about 90-95 seconds after its last response.
+window, the host closes only that guest's connection.
 
-## Offline behaviour
-
-An active hotspot or LAN route is still required for WebRTC traffic. If the
-network disappears:
-
-- Browser state remains in `localStorage`.
-- `data` channels enter disconnected/failed states.
-- Existing QR snapshot sync remains available.
-- A peer can be paired again with a fresh offer/answer exchange.
-
-This implementation is browser-only and does not require a public server.
+An active local network route is required for WebRTC traffic. If the network
+disappears, browser state remains in `localStorage`, data channels disconnect,
+and QR Snapshot Sync remains available. A peer can be paired again with a fresh
+offer/answer exchange. No signalling server or external service is used.

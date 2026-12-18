@@ -4,6 +4,8 @@ import * as core from "./core";
 import * as app from "./app";
 import { packInspectionStatuses, unpackInspectionStatuses } from "../lib/inspectionSync";
 import { createPermissiveLiveSnapshot } from "../lib/liveSyncPayload";
+import { decodeLiveSignalPayload, encodeLiveSignalPayload } from "../lib/liveSignal";
+import { getLiveSyncDataTier, type LivePeerSyncState } from "../lib/liveSyncState";
 
 let syncStream: MediaStream | null = null;
 let syncCameraRequestId = 0;
@@ -38,9 +40,11 @@ let clientChannel: RTCDataChannel | null = null;
 const hostPeers = new Map<string, RTCPeerConnection>();
 const hostChannels = new Map<string, RTCDataChannel>();
 const hostKeepAliveStates = new Map<string, HostKeepAliveState>();
-const hostPeerAccessLevels = new Map<string, core.AccessLevel>();
+const hostPeerSyncStates = new Map<string, LivePeerSyncState>();
+const hostPeerStateAnnouncements = new Map<string, string>();
 const acceptedHostAnswers = new Set<string>();
-let liveClientAccessLevel: core.AccessLevel | null = null;
+let clientHostSyncState: LivePeerSyncState | null = null;
+let clientSyncStateAnnouncement = "";
 const discrepancies = new Map<string, { name: string; local: core.AttendanceStatus; incoming: core.AttendanceStatus }>();
 const pendingSyncChoices = new Map<string, {
     record: core.RecordEntry;
@@ -81,15 +85,6 @@ function requireConfidentialAccess(): void {
     }
 }
 
-function announcePermissiveLiveAccess(): void {
-    if (liveRole !== LiveSyncRole.CLIENT
-        || core.state.accessLevel !== "permissive"
-        || liveClientAccessLevel === "permissive"
-        || clientChannel?.readyState !== "open") return;
-    clientChannel.send(livePermissiveAccessMessage);
-    liveClientAccessLevel = "permissive";
-}
-
 function stopSyncCamera(): void {
     syncCameraRequestId += 1;
     scanLoopActive = false;
@@ -103,6 +98,9 @@ function stopSyncCamera(): void {
 function resetFailedLiveJoin(): void {
     if (liveRole !== LiveSyncRole.CLIENT || clientPeer) return;
     liveRole = null;
+    clientHostSyncState = null;
+    clientSyncStateAnnouncement = "";
+    liveInitialSnapshotPending = false;
     core.hostWebRTCButton.disabled = false;
     core.joinWebRTCButton.disabled = false;
     core.disconnectWebRTCButton.disabled = true;
@@ -240,13 +238,6 @@ function closeLiveSyncDialog(): void {
     core.liveSyncDialog.close();
 }
 
-function closeAttendanceSync(): void {
-    closeSyncDialog();
-    closeLiveSyncDialog();
-    disconnectLiveSync();
-    if (core.syncMethodDialog.open) core.syncMethodDialog.close();
-}
-
 function disconnectLiveSync(): void {
     stopSyncCamera();
     stopLiveKeepAlive();
@@ -260,9 +251,11 @@ function disconnectLiveSync(): void {
     hostPeers.forEach((peer) => peer.close());
     hostPeers.clear();
     hostChannels.clear();
-    hostPeerAccessLevels.clear();
+    hostPeerSyncStates.clear();
+    hostPeerStateAnnouncements.clear();
     acceptedHostAnswers.clear();
-    liveClientAccessLevel = null;
+    clientHostSyncState = null;
+    clientSyncStateAnnouncement = "";
     liveRole = null;
     liveInitialSnapshotPending = false;
     guestAwaitingConflictResolution = false;
@@ -398,8 +391,8 @@ async function refreshSyncQr(): Promise<void> {
 }
 
 const liveSnapshotPrefix = "vex-sync:";
+const liveSyncStatePrefix = "vex-state:";
 const liveKeepAlivePrefix = "vex-live:";
-const livePermissiveAccessMessage = "vex-access:permissive";
 const liveHeartbeatMessage = `${liveKeepAlivePrefix}heartbeat`;
 const liveProbeMessage = `${liveKeepAlivePrefix}probe`;
 const livePongMessage = `${liveKeepAlivePrefix}pong`;
@@ -413,6 +406,44 @@ const liveAnswerCompressedPrefix = "vex-a2:";
 function setLiveSyncStatus(message: string, connected: boolean = false): void {
     core.liveSyncStatus.textContent = message;
     core.liveSyncStatus.classList.toggle("connected", connected);
+}
+
+async function getLivePeerSyncState(): Promise<LivePeerSyncState> {
+    const eventId = core.state.eventId || null;
+    const accessLevel = core.state.accessLevel;
+    if (!eventId || !accessLevel
+        || (accessLevel === "confidential" && !core.state.records.length)
+        || (accessLevel === "permissive" && !core.state.teams.length)) {
+        return { v: 1, eventId, accessLevel: null, datasetHash: null, inspectionHash: null };
+    }
+    return {
+        v: 1,
+        eventId,
+        accessLevel,
+        datasetHash: accessLevel === "confidential" ? await core.getDatasetHash() : null,
+        inspectionHash: await core.getInspectionDatasetHash(),
+    };
+}
+
+function isLivePeerSyncState(value: unknown): value is LivePeerSyncState {
+    if (!value || typeof value !== "object") return false;
+    const state = value as Partial<LivePeerSyncState>;
+    return state.v === 1
+        && (state.eventId === null || typeof state.eventId === "string")
+        && (state.accessLevel === null || state.accessLevel === "confidential" || state.accessLevel === "permissive")
+        && (state.datasetHash === null || typeof state.datasetHash === "string")
+        && (state.inspectionHash === null || typeof state.inspectionHash === "string");
+}
+
+function parseLivePeerSyncState(message: string): LivePeerSyncState {
+    let value: unknown;
+    try {
+        value = JSON.parse(message.slice(liveSyncStatePrefix.length));
+    } catch {
+        throw new Error("The connected device sent invalid sync information.");
+    }
+    if (!isLivePeerSyncState(value)) throw new Error("The connected device sent invalid sync information.");
+    return value;
 }
 
 function updateLivePairingPresentation(): void {
@@ -493,43 +524,23 @@ function base64UrlToBytes(value: string): Uint8Array {
 async function compressLiveQrPayload(payload: core.LiveOfferPayload | core.LiveAnswerPayload): Promise<{ prefix: "gzip" | "plain"; value: string }> {
     const CompressionStreamImpl = getCompressionStreamConstructor();
     if (!CompressionStreamImpl) throw new Error("Gzip QR compression is not supported by this browser.");
-    const compact = [
-        payload.t === "webrtc-offer" ? "o" : "a",
-        payload.e,
-        payload.h,
-        payload.session,
-        payload.sdp.type,
-        payload.sdp.sdp || "",
-    ] as const;
-    const json = JSON.stringify(compact);
-    const stream = new Blob([json]).stream().pipeThrough(new CompressionStreamImpl("gzip"));
+    const stream = new Blob([encodeLiveSignalPayload(payload)]).stream().pipeThrough(new CompressionStreamImpl("gzip"));
     return { prefix: "gzip", value: bytesToBase64Url(new Uint8Array(await new Response(stream).arrayBuffer())) };
 }
 
 async function decompressLiveQrPayload(value: string, compressed: boolean): Promise<core.LiveOfferPayload | core.LiveAnswerPayload> {
     const bytes = base64UrlToBytes(value);
     const DecompressionStreamImpl = getDecompressionStreamConstructor();
-    if (!compressed || !DecompressionStreamImpl) {
+    if (!compressed) {
         return JSON.parse(new TextDecoder().decode(bytes)) as core.LiveOfferPayload | core.LiveAnswerPayload;
     }
+    if (!DecompressionStreamImpl) throw new Error("Gzip live-sync signals are not supported by this browser.");
 
     const exactBytes = new Uint8Array(bytes.byteLength);
     exactBytes.set(bytes);
     const stream = new Blob([exactBytes]).stream().pipeThrough(new DecompressionStreamImpl("gzip"));
     const json = await new Response(stream).text();
-    const compact = JSON.parse(json) as [string, string, string, string, "offer" | "answer", string];
-    const [kind, eventId, hashPrefix, session, sdpType, sdp] = compact;
-    if (!["o", "a"].includes(kind)
-        || typeof eventId !== "string"
-        || typeof hashPrefix !== "string"
-        || typeof session !== "string"
-        || typeof sdpType !== "string"
-        || typeof sdp !== "string") {
-        throw new Error("The compressed live-sync QR code is invalid.");
-    }
-    return kind === "o"
-        ? { t: "webrtc-offer", v: 1, e: eventId, h: hashPrefix, session, sdp: { type: sdpType, sdp } }
-        : { t: "webrtc-answer", v: 1, e: eventId, h: hashPrefix, session, sdp: { type: sdpType, sdp } };
+    return decodeLiveSignalPayload(json);
 }
 
 function showLiveSyncSuccess(message: string): void {
@@ -688,37 +699,75 @@ function getLivePeerRole(peer: RTCPeerConnection): void {
     });
 }
 
+async function createPeerSnapshot(
+    localState: LivePeerSyncState,
+    remoteState: LivePeerSyncState,
+): Promise<string | null> {
+    const dataTier = getLiveSyncDataTier(localState, remoteState);
+    if (!dataTier) return null;
+    if (core.state.eventId !== localState.eventId || core.state.accessLevel !== localState.accessLevel) return null;
+    const snapshot = JSON.parse(await createSyncPayload()) as core.SyncPayload;
+    if (snapshot.e !== localState.eventId) return null;
+    if (dataTier === "confidential"
+        && (snapshot.m !== "confidential" || snapshot.h !== localState.datasetHash)) return null;
+    if (dataTier === "permissive"
+        && snapshot.m === "permissive"
+        && snapshot.h !== localState.inspectionHash) return null;
+    let peerSnapshot = snapshot;
+    if (dataTier === "permissive" && snapshot.m === "confidential") {
+        if (!localState.inspectionHash) return null;
+        peerSnapshot = createPermissiveLiveSnapshot(snapshot, localState.inspectionHash);
+    }
+    return JSON.stringify(peerSnapshot);
+}
+
+async function syncLiveHostPeer(session: string): Promise<void> {
+    const channel = hostChannels.get(session);
+    if (!channel || channel.readyState !== "open") return;
+    const localState = await getLivePeerSyncState();
+    const localStateText = JSON.stringify(localState);
+    if (hostPeerStateAnnouncements.get(session) !== localStateText) {
+        channel.send(liveSyncStatePrefix + localStateText);
+        hostPeerStateAnnouncements.set(session, localStateText);
+    }
+    const remoteState = hostPeerSyncStates.get(session);
+    if (!remoteState || core.syncRuntime.liveApplyingSnapshot) return;
+    const snapshot = await createPeerSnapshot(localState, remoteState);
+    if (snapshot) channel.send(liveSnapshotPrefix + snapshot);
+}
+
+async function syncLiveClientPeer(): Promise<void> {
+    if (clientChannel?.readyState !== "open") return;
+    const localState = await getLivePeerSyncState();
+    const localStateText = JSON.stringify(localState);
+    if (clientSyncStateAnnouncement !== localStateText) {
+        clientChannel.send(liveSyncStatePrefix + localStateText);
+        clientSyncStateAnnouncement = localStateText;
+    }
+    if (!clientHostSyncState || core.syncRuntime.liveApplyingSnapshot) return;
+    const snapshot = await createPeerSnapshot(localState, clientHostSyncState);
+    if (snapshot) clientChannel.send(liveSnapshotPrefix + snapshot);
+}
+
 async function broadcastLiveSnapshot(): Promise<void> {
-    announcePermissiveLiveAccess();
     if (core.syncRuntime.liveApplyingSnapshot || liveRole === null) return;
-    if (liveRole === LiveSyncRole.HOST && !getOpenHostChannelCount()) return;
-    if (liveRole === LiveSyncRole.CLIENT && clientChannel?.readyState !== "open") return;
-    const snapshot = await createSyncPayload();
     if (liveRole === LiveSyncRole.HOST) {
-        const parsedSnapshot = JSON.parse(snapshot) as core.SyncPayload;
-        const permissiveSnapshot = parsedSnapshot.m === "permissive"
-            ? parsedSnapshot
-            : createPermissiveLiveSnapshot(parsedSnapshot, await core.getInspectionDatasetHash());
-        hostChannels.forEach((channel, session) => {
-            if (channel.readyState !== "open") return;
-            const peerSnapshot = hostPeerAccessLevels.get(session) === "permissive"
-                ? permissiveSnapshot
-                : parsedSnapshot;
-            channel.send(liveSnapshotPrefix + JSON.stringify(peerSnapshot));
-        });
-    } else if (clientChannel?.readyState === "open") {
-        clientChannel.send(liveSnapshotPrefix + snapshot);
+        await Promise.all([...hostChannels.keys()].map((session) => syncLiveHostPeer(session)));
+    } else {
+        await syncLiveClientPeer();
     }
 }
 
-async function receiveLiveSnapshot(raw: string): Promise<void> {
+async function receiveLiveSnapshot(raw: string, remoteState?: LivePeerSyncState): Promise<void> {
     core.syncRuntime.liveApplyingSnapshot = true;
     let snapshotHandled = false;
     try {
         const payload = JSON.parse(raw) as core.ParsedSyncPayload;
-        if (liveRole === LiveSyncRole.CLIENT
-            && core.state.accessLevel === "permissive"
-            && payload.m === "confidential") return;
+        const peerState = remoteState || clientHostSyncState;
+        if (!peerState || !payload.e || payload.e !== core.state.eventId) return;
+        const localState = await getLivePeerSyncState();
+        const dataTier = getLiveSyncDataTier(localState, peerState);
+        if (!dataTier || payload.m !== dataTier) return;
         if (payload.m === "permissive" || (liveInitialSnapshotPending && liveRole === LiveSyncRole.HOST)) {
             await applySyncPayload(raw, liveInitialSnapshotPending, true);
         } else {
@@ -729,7 +778,9 @@ async function receiveLiveSnapshot(raw: string): Promise<void> {
         core.syncRuntime.liveApplyingSnapshot = false;
         if (snapshotHandled) liveInitialSnapshotPending = false;
     }
-    if (liveRole === LiveSyncRole.HOST) await broadcastLiveSnapshot();
+    if (liveRole === LiveSyncRole.HOST) {
+        await Promise.all([...hostChannels.keys()].map((session) => syncLiveHostPeer(session)));
+    }
 }
 
 function configureHostChannel(session: string, channel: RTCDataChannel): void {
@@ -748,7 +799,9 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
         showLiveSyncSuccess(message);
         liveInitialSnapshotPending = true;
         startLiveKeepAlive();
-        void broadcastLiveSnapshot();
+        void broadcastLiveSnapshot().catch((syncError) => {
+            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+        });
         void createLiveHostOffer().catch((liveError) => {
             core.showErrorPopup(liveError instanceof Error ? liveError.message : String(liveError));
         });
@@ -756,7 +809,9 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
     channel.addEventListener("close", () => {
         hostChannels.delete(session);
         hostPeers.delete(session);
-        hostPeerAccessLevels.delete(session);
+        hostPeerSyncStates.delete(session);
+        hostPeerStateAnnouncements.delete(session);
+        acceptedHostAnswers.delete(session);
         clearHostKeepAliveState(session);
         broadcastLiveDeviceCount();
         const connectedClientCount = getOpenHostChannelCount();
@@ -767,12 +822,14 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
     });
     channel.addEventListener("message", (event) => {
         const message = String(event.data);
-        if (message === livePermissiveAccessMessage) {
-            if (hostPeerAccessLevels.get(session) !== "permissive") {
-                hostPeerAccessLevels.set(session, "permissive");
-                void broadcastLiveSnapshot().catch((syncError) => {
+        if (message.startsWith(liveSyncStatePrefix)) {
+            try {
+                hostPeerSyncStates.set(session, parseLivePeerSyncState(message));
+                void syncLiveHostPeer(session).catch((syncError) => {
                     core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
                 });
+            } catch (syncError) {
+                core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
             }
             return;
         }
@@ -782,15 +839,13 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
         }
         if (message.startsWith(liveKeepAlivePrefix)) return;
         if (!message.startsWith(liveSnapshotPrefix)) return;
-        void receiveLiveSnapshot(message.slice(liveSnapshotPrefix.length)).catch((syncError) => {
+        void receiveLiveSnapshot(message.slice(liveSnapshotPrefix.length), hostPeerSyncStates.get(session)).catch((syncError) => {
             core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
         });
     });
 }
 
 async function createLiveHostOffer(): Promise<void> {
-    requireConfidentialAccess();
-    if (!core.state.eventId || !core.state.records.length) throw new Error("Select an event before hosting live sync.");
     liveRole = LiveSyncRole.HOST;
     core.liveHostOfferText.value = "";
     core.liveHostAnswerText.value = "";
@@ -815,7 +870,9 @@ async function createLiveHostOffer(): Promise<void> {
     peer.addEventListener("connectionstatechange", () => {
         if (peer.connectionState === "failed" || peer.connectionState === "closed") {
             hostPeers.delete(session);
-            hostPeerAccessLevels.delete(session);
+            hostPeerSyncStates.delete(session);
+            hostPeerStateAnnouncements.delete(session);
+            acceptedHostAnswers.delete(session);
             clearHostKeepAliveState(session);
             if (channel.readyState === "open" || channel.readyState === "connecting") channel.close();
             if (!getOpenHostChannelCount()) stopLiveKeepAlive();
@@ -827,9 +884,6 @@ async function createLiveHostOffer(): Promise<void> {
     const payload: core.LiveOfferPayload = {
         t: "webrtc-offer",
         v: 1,
-        e: core.state.eventId,
-        h: await core.getDatasetHash(),
-        ih: await core.getInspectionDatasetHash(),
         session,
         sdp: peer.localDescription.toJSON(),
     };
@@ -855,28 +909,36 @@ async function createLiveHostOffer(): Promise<void> {
     await applyLivePairingMethod();
 }
 
+function isLiveOfferPayload(value: unknown): value is core.LiveOfferPayload {
+    if (!value || typeof value !== "object") return false;
+    const payload = value as Partial<core.LiveOfferPayload>;
+    return payload.t === "webrtc-offer"
+        && payload.v === 1
+        && typeof payload.session === "string"
+        && payload.sdp?.type === "offer"
+        && typeof payload.sdp.sdp === "string";
+}
+
+function isLiveAnswerPayload(value: unknown): value is core.LiveAnswerPayload {
+    if (!value || typeof value !== "object") return false;
+    const payload = value as Partial<core.LiveAnswerPayload>;
+    return payload.t === "webrtc-answer"
+        && payload.v === 1
+        && typeof payload.session === "string"
+        && payload.sdp?.type === "answer"
+        && typeof payload.sdp.sdp === "string";
+}
+
 async function joinLiveHostOffer(raw: string, compressed: boolean = false): Promise<void> {
-    if (!core.state.accessLevel) throw new Error("Enter an event password before joining live sync.");
-    const payload = (compressed
+    const value = (compressed
         ? await decompressLiveQrPayload(raw, true)
-        : JSON.parse(raw)) as core.LiveOfferPayload;
-    if (payload.t !== "webrtc-offer"
-        || payload.v !== 1
-        || payload.e !== core.state.eventId
-        || typeof payload.session !== "string"
-        || !payload.sdp) {
-        throw new Error("This live-sync offer is not valid for the selected event.");
+        : JSON.parse(raw)) as unknown;
+    if (!isLiveOfferPayload(value)) {
+        throw new Error("This live-sync offer is not valid.");
     }
-    const expectedHash = core.state.accessLevel === "confidential"
-        ? await core.getDatasetHash()
-        : await core.getInspectionDatasetHash();
-    const offeredHash = core.state.accessLevel === "confidential" ? payload.h : payload.ih;
-    if (offeredHash !== expectedHash) {
-        throw new Error(core.state.accessLevel === "permissive"
-            ? "This live-sync offer does not match the inspection data on this device."
-            : "The live-sync data.csv fingerprint does not match this device.");
-    }
-    liveClientAccessLevel = core.state.accessLevel;
+    const payload = value;
+    clientHostSyncState = null;
+    clientSyncStateAnnouncement = "";
     liveRole = LiveSyncRole.CLIENT;
     core.liveClientOfferText.value = "";
     core.liveClientAnswerText.value = "";
@@ -897,11 +959,16 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
             setLiveSyncIndicator(true, "Connected to live host", 1);
             liveInitialSnapshotPending = true;
             startLiveKeepAlive();
-            void broadcastLiveSnapshot();
+            void broadcastLiveSnapshot().catch((syncError) => {
+                core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+            });
         });
         channel.addEventListener("close", () => {
             if (clientChannel !== channel) return;
             clientChannel = null;
+            clientHostSyncState = null;
+            clientSyncStateAnnouncement = "";
+            liveInitialSnapshotPending = false;
             setLiveSyncStatus("Live sync disconnected");
             setLiveSyncIndicator(false, "Live sync inactive");
             stopLiveKeepAlive();
@@ -914,6 +981,17 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
                 return;
             }
             if (message.startsWith(liveKeepAlivePrefix)) return;
+            if (message.startsWith(liveSyncStatePrefix)) {
+                try {
+                    clientHostSyncState = parseLivePeerSyncState(message);
+                    void syncLiveClientPeer().catch((syncError) => {
+                        core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+                    });
+                } catch (syncError) {
+                    core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+                }
+                return;
+            }
             if (message.startsWith(liveDeviceCountPrefix)) {
                 const count = Number.parseInt(message.slice(liveDeviceCountPrefix.length), 10);
                 if (Number.isFinite(count)) {
@@ -922,7 +1000,7 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
                 return;
             }
             if (!message.startsWith(liveSnapshotPrefix)) return;
-            void receiveLiveSnapshot(message.slice(liveSnapshotPrefix.length)).catch((syncError) => {
+            void receiveLiveSnapshot(message.slice(liveSnapshotPrefix.length), clientHostSyncState || undefined).catch((syncError) => {
                 core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
             });
         });
@@ -934,11 +1012,6 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
     const answer: core.LiveAnswerPayload = {
         t: "webrtc-answer",
         v: 1,
-        e: core.state.eventId,
-        h: core.state.accessLevel === "confidential"
-            ? await core.getDatasetHash()
-            : await core.getInspectionDatasetHash(),
-        m: core.state.accessLevel,
         session: payload.session,
         sdp: clientPeer.localDescription.toJSON(),
     };
@@ -957,34 +1030,17 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
 }
 
 async function acceptLiveHostAnswer(raw: string, compressed: boolean = false): Promise<void> {
-    requireConfidentialAccess();
     if (liveRole !== LiveSyncRole.HOST) throw new Error("This device is not hosting live sync.");
-    const payload = (compressed
+    const value = (compressed
         ? await decompressLiveQrPayload(raw, true)
-        : JSON.parse(raw)) as core.LiveAnswerPayload;
-    if (payload.t !== "webrtc-answer"
-        || payload.v !== 1
-        || payload.e !== core.state.eventId
-        || typeof payload.session !== "string"
-        || !payload.sdp) {
+        : JSON.parse(raw)) as unknown;
+    if (!isLiveAnswerPayload(value)) {
         throw new Error("This live-sync answer is not valid.");
     }
-    const accessLevel = payload.m === undefined ? "confidential" : payload.m;
-    if (accessLevel !== "confidential" && accessLevel !== "permissive") {
-        throw new Error("This live-sync answer has an invalid access level.");
-    }
-    const expectedHash = accessLevel === "confidential"
-        ? await core.getDatasetHash()
-        : await core.getInspectionDatasetHash();
-    if (payload.h !== expectedHash) {
-        throw new Error(accessLevel === "permissive"
-            ? "The live-sync inspection data fingerprint does not match this device."
-            : "The live-sync data.csv fingerprint does not match this device.");
-    }
+    const payload = value;
     if (acceptedHostAnswers.has(payload.session)) return;
     const peer = hostPeers.get(payload.session);
     if (!peer) throw new Error("This live-sync answer does not match an active host offer.");
-    hostPeerAccessLevels.set(payload.session, accessLevel);
     await peer.setRemoteDescription(payload.sdp);
     acceptedHostAnswers.add(payload.session);
     core.liveSyncMessage.textContent = "Connecting live-sync device...";
@@ -1350,7 +1406,6 @@ core.regenerateLiveQrButton.addEventListener("click", () => {
     });
 });
 core.syncAttendanceButton.addEventListener("click", () => {
-    if (!core.state.accessLevel) return;
     core.syncMethodDialog.showModal();
 });
 
@@ -1553,4 +1608,3 @@ core.syncReviewList.addEventListener("click", (event) => {
 
 
 core.setBroadcastLiveSnapshotCallback(broadcastLiveSnapshot);
-core.setCloseAttendanceSyncCallback(closeAttendanceSync);
