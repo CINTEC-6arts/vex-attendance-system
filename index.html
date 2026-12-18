@@ -308,24 +308,39 @@
                         <label for="live-host-offer-text">Offer to copy to the guest</label>
                         <textarea id="live-host-offer-text" rows="5" readonly></textarea>
                         <div class="live-manual-actions">
-                            <button id="copy-live-host-offer" class="action-button secondary" type="button">Copy offer</button>
-                            <button id="generate-live-manual-offer" class="action-button secondary" type="button">Generate a new offer</button>
+                            <button id="copy-live-host-offer" class="action-button secondary" type="button">
+                                <span class="material-symbols-outlined" aria-hidden="true">content_copy</span>
+                                <span>Copy offer</span>
+                            </button>
+                            <button id="generate-live-manual-offer" class="action-button secondary" type="button" aria-label="Generate a new offer" title="Generate a new offer">
+                                <span class="material-symbols-outlined" aria-hidden="true">refresh</span>
+                                <span>New offer</span>
+                            </button>
                         </div>
                     </div>
                     <form id="live-host-answer-form" class="live-manual-form" hidden>
                         <label for="live-host-answer-text">Paste the guest's answer</label>
                         <textarea id="live-host-answer-text" rows="5" required></textarea>
-                        <button class="action-button secondary" type="submit">Connect guest</button>
+                        <button class="action-button secondary" type="submit">
+                            <span class="material-symbols-outlined" aria-hidden="true">link</span>
+                            <span>Connect guest</span>
+                        </button>
                     </form>
                     <form id="live-client-offer-form" class="live-manual-form" hidden>
                         <label for="live-client-offer-text">Paste the host's offer</label>
                         <textarea id="live-client-offer-text" rows="5" required></textarea>
-                        <button class="action-button secondary" type="submit">Join host</button>
+                        <button class="action-button secondary" type="submit">
+                            <span class="material-symbols-outlined" aria-hidden="true">lan</span>
+                            <span>Join host</span>
+                        </button>
                     </form>
                     <div id="live-client-answer-wrap" class="live-manual-output" hidden>
                         <label for="live-client-answer-text">Answer to copy to the host</label>
                         <textarea id="live-client-answer-text" rows="5" readonly></textarea>
-                        <button id="copy-live-client-answer" class="action-button secondary" type="button">Copy answer</button>
+                        <button id="copy-live-client-answer" class="action-button secondary" type="button">
+                            <span class="material-symbols-outlined" aria-hidden="true">content_copy</span>
+                            <span>Copy answer</span>
+                        </button>
                     </div>
                 </section>
             </div>
