@@ -27,31 +27,35 @@ both devices have selected the same event and their data fingerprints match.
 The devices exchange event ID, access level, and applicable fingerprints only
 after the data channel opens.
 
-## Signalling payloads
+## Compact signalling token
 
-Offers and answers contain only a type marker, session ID, and WebRTC SDP.
-They do not require or include event IDs, access levels, or dataset
-fingerprints. New signals are pretty-printed JSON and are not compressed, so
-the full SDP can be inspected before simplifying it. Previously generated
-compressed signals remain accepted.
+The host offer and guest answer are encoded as unpadded Base64URL text. The
+same token is used in QR and copy-and-paste mode. It is an encoding, not
+encryption; it contains the ICE credentials, DTLS fingerprint, and network
+candidates needed to establish the connection.
 
-```json
-{
-  "t": "webrtc-offer",
-  "v": 1,
-  "session": "random-session-id",
-  "sdp": {}
-}
-```
+The decoded binary layout is:
 
-```json
-{
-  "t": "webrtc-answer",
-  "v": 1,
-  "session": "random-session-id",
-  "sdp": {}
-}
-```
+| Field | Size | Description |
+| --- | ---: | --- |
+| Header | 1 byte | Bit 0 is `0` for offer and `1` for answer. Bits 1-6 encode the IPv4 UDP host-candidate count minus one (1-64). Bit 7 indicates fallback candidates follow. |
+| DTLS fingerprint | 32 bytes | Raw SHA-256 certificate fingerprint. |
+| ICE username fragment | 1-byte length + bytes | ASCII `ice-ufrag`. |
+| ICE password | 1-byte length + bytes | ASCII `ice-pwd`. |
+| IPv4 candidates | 6 bytes each | Four IPv4 address bytes followed by a big-endian UDP port. |
+| Fallback candidates | Optional | Count byte, then each full candidate line as a big-endian 16-bit length and ASCII bytes. |
+
+Fallback records preserve candidates not represented by the IPv4 UDP host
+records, including Chromium mDNS/IPv6 candidates and TCP candidates. When no
+IPv4 UDP host candidate exists, one all-zero IPv4 record is reserved as a
+placeholder and at least one fallback candidate is required.
+
+The decoder rebuilds an `RTCSessionDescriptionInit` using the role bit, the
+encoded credentials and fingerprint, and the candidates. Only one host offer
+may be awaiting an answer at a time; the session ID remains local and is not
+part of the token. For compact IPv4 records, the decoder generates candidate
+foundation and priority values; fallback candidates retain their full
+attributes. After each pairing, the host prepares a fresh offer.
 
 ## Data compatibility and privacy
 

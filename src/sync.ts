@@ -4,7 +4,11 @@ import * as core from "./core";
 import * as app from "./app";
 import { packInspectionStatuses, unpackInspectionStatuses } from "../lib/inspectionSync";
 import { createPermissiveLiveSnapshot } from "../lib/liveSyncPayload";
-import { decodeLiveSignalPayload, encodeLiveSignalPayload } from "../lib/liveSignal";
+import {
+    decodeLiveSignalPayload,
+    encodeLiveSignalPayload,
+    type LiveSignalDescription,
+} from "../lib/liveSignal";
 import { getLiveSyncDataTier, type LivePeerSyncState } from "../lib/liveSyncState";
 
 let syncStream: MediaStream | null = null;
@@ -42,7 +46,7 @@ const hostChannels = new Map<string, RTCDataChannel>();
 const hostKeepAliveStates = new Map<string, HostKeepAliveState>();
 const hostPeerSyncStates = new Map<string, LivePeerSyncState>();
 const hostPeerStateAnnouncements = new Map<string, string>();
-const acceptedHostAnswers = new Set<string>();
+let pendingHostOfferSession: string | null = null;
 let clientHostSyncState: LivePeerSyncState | null = null;
 let clientSyncStateAnnouncement = "";
 const discrepancies = new Map<string, { name: string; local: core.AttendanceStatus; incoming: core.AttendanceStatus }>();
@@ -253,7 +257,7 @@ function disconnectLiveSync(): void {
     hostChannels.clear();
     hostPeerSyncStates.clear();
     hostPeerStateAnnouncements.clear();
-    acceptedHostAnswers.clear();
+    pendingHostOfferSession = null;
     clientHostSyncState = null;
     clientSyncStateAnnouncement = "";
     liveRole = null;
@@ -398,10 +402,6 @@ const liveProbeMessage = `${liveKeepAlivePrefix}probe`;
 const livePongMessage = `${liveKeepAlivePrefix}pong`;
 const legacyLivePingMessage = `${liveKeepAlivePrefix}ping`;
 const liveDeviceCountPrefix = "vex-devices:";
-const liveOfferPrefix = "vex-offer:";
-const liveAnswerPrefix = "vex-answer:";
-const liveOfferCompressedPrefix = "vex-o2:";
-const liveAnswerCompressedPrefix = "vex-a2:";
 
 function setLiveSyncStatus(message: string, connected: boolean = false): void {
     core.liveSyncStatus.textContent = message;
@@ -499,28 +499,6 @@ async function applyLivePairingMethod(): Promise<void> {
     if (!core.liveSyncDialog.open || !liveScanRunner || (liveScanLoopActive && syncStream !== null)) return;
     await startSyncCamera(undefined, core.liveSyncVideo, core.liveCameraSelect, core.liveCameraSelectWrap, true);
     liveScanRunner();
-}
-
-function getDecompressionStreamConstructor(): core.DecompressionStreamConstructor | undefined {
-    return (globalThis as unknown as { DecompressionStream?: core.DecompressionStreamConstructor }).DecompressionStream;
-}
-
-function base64UrlToBytes(value: string): Uint8Array {
-    const padded = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
-    const binary = atob(padded);
-    return Uint8Array.from(binary, (character) => character.charCodeAt(0));
-}
-
-async function decompressLegacyLiveQrPayload(value: string): Promise<core.LiveOfferPayload | core.LiveAnswerPayload> {
-    const bytes = base64UrlToBytes(value);
-    const DecompressionStreamImpl = getDecompressionStreamConstructor();
-    if (!DecompressionStreamImpl) throw new Error("Gzip live-sync signals are not supported by this browser.");
-
-    const exactBytes = new Uint8Array(bytes.byteLength);
-    exactBytes.set(bytes);
-    const stream = new Blob([exactBytes]).stream().pipeThrough(new DecompressionStreamImpl("gzip"));
-    const json = await new Response(stream).text();
-    return decodeLiveSignalPayload(json);
 }
 
 function showLiveSyncSuccess(message: string): void {
@@ -791,7 +769,7 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
         hostPeers.delete(session);
         hostPeerSyncStates.delete(session);
         hostPeerStateAnnouncements.delete(session);
-        acceptedHostAnswers.delete(session);
+        if (pendingHostOfferSession === session) pendingHostOfferSession = null;
         clearHostKeepAliveState(session);
         broadcastLiveDeviceCount();
         const connectedClientCount = getOpenHostChannelCount();
@@ -826,6 +804,19 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
 }
 
 async function createLiveHostOffer(): Promise<void> {
+    if (pendingHostOfferSession) {
+        const previousSession = pendingHostOfferSession;
+        pendingHostOfferSession = null;
+        const previousChannel = hostChannels.get(previousSession);
+        const previousPeer = hostPeers.get(previousSession);
+        hostChannels.delete(previousSession);
+        hostPeers.delete(previousSession);
+        hostPeerSyncStates.delete(previousSession);
+        hostPeerStateAnnouncements.delete(previousSession);
+        clearHostKeepAliveState(previousSession);
+        previousChannel?.close();
+        previousPeer?.close();
+    }
     liveRole = LiveSyncRole.HOST;
     core.liveHostOfferText.value = "";
     core.liveHostAnswerText.value = "";
@@ -844,6 +835,7 @@ async function createLiveHostOffer(): Promise<void> {
     const peer = new RTCPeerConnection();
     getLivePeerRole(peer);
     const session = crypto.randomUUID();
+    pendingHostOfferSession = session;
     const channel = peer.createDataChannel("attendance");
     configureHostChannel(session, channel);
     hostPeers.set(session, peer);
@@ -852,89 +844,48 @@ async function createLiveHostOffer(): Promise<void> {
             hostPeers.delete(session);
             hostPeerSyncStates.delete(session);
             hostPeerStateAnnouncements.delete(session);
-            acceptedHostAnswers.delete(session);
+            if (pendingHostOfferSession === session) pendingHostOfferSession = null;
             clearHostKeepAliveState(session);
             if (channel.readyState === "open" || channel.readyState === "connecting") channel.close();
             if (!getOpenHostChannelCount()) stopLiveKeepAlive();
         }
     });
-    await peer.setLocalDescription(await peer.createOffer());
-    await waitForIceGathering(peer);
-    if (!peer.localDescription) throw new Error("Live sync could not create an offer.");
-    const payload: core.LiveOfferPayload = {
-        t: "webrtc-offer",
-        v: 1,
-        session,
-        sdp: peer.localDescription.toJSON(),
-    };
-    const offerSignal = encodeLiveSignalPayload(payload);
-    core.liveHostOfferText.value = offerSignal;
-    updateLivePairingPresentation();
-    const connectedDevices = getOpenHostChannelCount();
-    core.liveSyncMessage.textContent = connectedDevices
-        ? `${connectedDevices} device${connectedDevices === 1 ? "" : "s"} connected. ${
-            livePairingMethod === "qr" ? "Let another device scan this offer." : "Share this offer with another device."
-        }`
-        : livePairingMethod === "qr"
-            ? "Let a device scan this live-sync offer."
-            : "Copy this offer to the guest device.";
-    setLiveSyncStatus(
-        connectedDevices
-            ? `Live host: ${connectedDevices} device${connectedDevices === 1 ? "" : "s"} connected`
-            : "Live host offer ready",
-        connectedDevices > 0,
-    );
-    await applyLivePairingMethod();
-}
-
-function isLiveOfferPayload(value: unknown): value is core.LiveOfferPayload {
-    if (!value || typeof value !== "object") return false;
-    const payload = value as Partial<core.LiveOfferPayload>;
-    return payload.t === "webrtc-offer"
-        && payload.v === 1
-        && typeof payload.session === "string"
-        && payload.sdp?.type === "offer"
-        && typeof payload.sdp.sdp === "string";
-}
-
-function isLiveAnswerPayload(value: unknown): value is core.LiveAnswerPayload {
-    if (!value || typeof value !== "object") return false;
-    const payload = value as Partial<core.LiveAnswerPayload>;
-    return payload.t === "webrtc-answer"
-        && payload.v === 1
-        && typeof payload.session === "string"
-        && payload.sdp?.type === "answer"
-        && typeof payload.sdp.sdp === "string";
-}
-
-async function handlePlainLiveSignal(raw: string, expectedRole?: LiveSyncRole): Promise<boolean> {
-    let payload: unknown;
     try {
-        payload = JSON.parse(raw) as unknown;
-    } catch {
-        return false;
+        await peer.setLocalDescription(await peer.createOffer());
+        await waitForIceGathering(peer);
+        if (!peer.localDescription?.sdp) throw new Error("Live sync could not create an offer.");
+        const offerSignal = encodeLiveSignalPayload("offer", peer.localDescription.sdp);
+        core.liveHostOfferText.value = offerSignal;
+        updateLivePairingPresentation();
+        const connectedDevices = getOpenHostChannelCount();
+        core.liveSyncMessage.textContent = connectedDevices
+            ? `${connectedDevices} device${connectedDevices === 1 ? "" : "s"} connected. ${
+                livePairingMethod === "qr" ? "Let another device scan this offer." : "Share this offer with another device."
+            }`
+            : livePairingMethod === "qr"
+                ? "Let a device scan this live-sync offer."
+                : "Copy this offer to the guest device.";
+        setLiveSyncStatus(
+            connectedDevices
+                ? `Live host: ${connectedDevices} device${connectedDevices === 1 ? "" : "s"} connected`
+                : "Live host offer ready",
+            connectedDevices > 0,
+        );
+        await applyLivePairingMethod();
+    } catch (offerError) {
+        if (pendingHostOfferSession === session) pendingHostOfferSession = null;
+        hostChannels.delete(session);
+        hostPeers.delete(session);
+        hostPeerSyncStates.delete(session);
+        hostPeerStateAnnouncements.delete(session);
+        channel.close();
+        peer.close();
+        throw offerError;
     }
-    if (isLiveOfferPayload(payload)) {
-        if (expectedRole && expectedRole !== LiveSyncRole.CLIENT) return false;
-        await joinLiveHostOffer(raw);
-        return true;
-    }
-    if (isLiveAnswerPayload(payload)) {
-        if (expectedRole && expectedRole !== LiveSyncRole.HOST) return false;
-        await acceptLiveHostAnswer(raw);
-        return true;
-    }
-    return false;
 }
 
-async function joinLiveHostOffer(raw: string, legacyCompressed: boolean = false): Promise<void> {
-    const value = (legacyCompressed
-        ? await decompressLegacyLiveQrPayload(raw)
-        : JSON.parse(raw)) as unknown;
-    if (!isLiveOfferPayload(value)) {
-        throw new Error("This live-sync offer is not valid.");
-    }
-    const payload = value;
+async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> {
+    if (payload.type !== "offer") throw new Error("Paste or scan a host offer.");
     clientHostSyncState = null;
     clientSyncStateAnnouncement = "";
     liveRole = LiveSyncRole.CLIENT;
@@ -1003,17 +954,11 @@ async function joinLiveHostOffer(raw: string, legacyCompressed: boolean = false)
             });
         });
     });
-    await clientPeer.setRemoteDescription(payload.sdp);
+    await clientPeer.setRemoteDescription({ type: payload.type, sdp: payload.sdp });
     await clientPeer.setLocalDescription(await clientPeer.createAnswer());
     await waitForIceGathering(clientPeer);
-    if (!clientPeer.localDescription) throw new Error("Live sync could not create an answer.");
-    const answer: core.LiveAnswerPayload = {
-        t: "webrtc-answer",
-        v: 1,
-        session: payload.session,
-        sdp: clientPeer.localDescription.toJSON(),
-    };
-    const answerSignal = encodeLiveSignalPayload(answer);
+    if (!clientPeer.localDescription?.sdp) throw new Error("Live sync could not create an answer.");
+    const answerSignal = encodeLiveSignalPayload("answer", clientPeer.localDescription.sdp);
     core.liveClientAnswerText.value = answerSignal;
     updateLivePairingPresentation();
     core.liveSyncMessage.textContent = livePairingMethod === "qr"
@@ -1025,67 +970,44 @@ async function joinLiveHostOffer(raw: string, legacyCompressed: boolean = false)
     await applyLivePairingMethod();
 }
 
-async function acceptLiveHostAnswer(raw: string, legacyCompressed: boolean = false): Promise<void> {
+async function acceptLiveHostAnswer(payload: LiveSignalDescription): Promise<void> {
     if (liveRole !== LiveSyncRole.HOST) throw new Error("This device is not hosting live sync.");
-    const value = (legacyCompressed
-        ? await decompressLegacyLiveQrPayload(raw)
-        : JSON.parse(raw)) as unknown;
-    if (!isLiveAnswerPayload(value)) {
-        throw new Error("This live-sync answer is not valid.");
-    }
-    const payload = value;
-    if (acceptedHostAnswers.has(payload.session)) return;
-    const peer = hostPeers.get(payload.session);
-    if (!peer) throw new Error("This live-sync answer does not match an active host offer.");
-    await peer.setRemoteDescription(payload.sdp);
-    acceptedHostAnswers.add(payload.session);
+    if (payload.type !== "answer") throw new Error("Paste or scan a guest answer.");
+    const session = pendingHostOfferSession;
+    if (!session) throw new Error("Create an offer before applying its answer.");
+    const peer = hostPeers.get(session);
+    if (!peer) throw new Error("The current WebRTC offer is no longer active. Generate a new offer.");
+    await peer.setRemoteDescription({ type: payload.type, sdp: payload.sdp });
+    pendingHostOfferSession = null;
     core.liveSyncMessage.textContent = "Connecting live-sync device...";
-    showLiveSyncSuccess("Answer QR scanned successfully. Connecting to the live device...");
+    showLiveSyncSuccess("Answer received. Connecting to the live device...");
 }
 
 async function handleLiveQr(raw: string): Promise<boolean> {
-    if (raw.startsWith(liveOfferCompressedPrefix)) {
-        await joinLiveHostOffer(raw.slice(liveOfferCompressedPrefix.length), true);
-        return true;
+    let payload: LiveSignalDescription;
+    try {
+        payload = decodeLiveSignalPayload(raw);
+    } catch {
+        return false;
     }
-    if (raw.startsWith(liveOfferPrefix)) {
-        await joinLiveHostOffer(raw.slice(liveOfferPrefix.length));
-        return true;
-    }
-    if (raw.startsWith(liveAnswerCompressedPrefix)) {
-        await acceptLiveHostAnswer(raw.slice(liveAnswerCompressedPrefix.length), true);
-        return true;
-    }
-    if (raw.startsWith(liveAnswerPrefix)) {
-        await acceptLiveHostAnswer(raw.slice(liveAnswerPrefix.length));
-        return true;
-    }
-    return handlePlainLiveSignal(raw);
+    if (payload.type === "offer") await joinLiveHostOffer(payload);
+    else await acceptLiveHostAnswer(payload);
+    return true;
 }
 
 async function handleManualLiveSignal(raw: string, expectedRole: LiveSyncRole): Promise<void> {
-    const signal = raw.trim();
-    if (expectedRole === LiveSyncRole.CLIENT) {
-        if (signal.startsWith(liveOfferCompressedPrefix)) {
-            await joinLiveHostOffer(signal.slice(liveOfferCompressedPrefix.length), true);
-            return;
-        }
-        if (signal.startsWith(liveOfferPrefix)) {
-            await joinLiveHostOffer(signal.slice(liveOfferPrefix.length));
-            return;
-        }
-        throw new Error("Paste the host's WebRTC offer.");
-    }
-    if (signal.startsWith(liveAnswerCompressedPrefix)) {
-        await acceptLiveHostAnswer(signal.slice(liveAnswerCompressedPrefix.length), true);
+    const payload = decodeLiveSignalPayload(raw.trim());
+    if (expectedRole === LiveSyncRole.CLIENT && payload.type === "offer") {
+        await joinLiveHostOffer(payload);
         return;
     }
-    if (signal.startsWith(liveAnswerPrefix)) {
-        await acceptLiveHostAnswer(signal.slice(liveAnswerPrefix.length));
+    if (expectedRole === LiveSyncRole.HOST && payload.type === "answer") {
+        await acceptLiveHostAnswer(payload);
         return;
     }
-    if (await handlePlainLiveSignal(signal, expectedRole)) return;
-    throw new Error("Paste the guest's WebRTC answer.");
+    throw new Error(expectedRole === LiveSyncRole.CLIENT
+        ? "Paste the host's WebRTC offer."
+        : "Paste the guest's WebRTC answer.");
 }
 
 async function copyLiveSignal(textArea: HTMLTextAreaElement, signalName: string): Promise<void> {

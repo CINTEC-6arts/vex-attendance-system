@@ -87,23 +87,6 @@ export type ParsedSyncPayload = {
     d?: SyncDevice;
     n?: SyncNotes;
 };
-export type LiveOfferPayload = {
-    t: "webrtc-offer";
-    v: 1;
-    session: string;
-    sdp: RTCSessionDescriptionInit;
-};
-export type LiveAnswerPayload = {
-    t: "webrtc-answer";
-    v: 1;
-    session: string;
-    sdp: RTCSessionDescriptionInit;
-};
-export type DecompressionStreamConstructor = new (format: "gzip") => {
-    readable: ReadableStream<Uint8Array>;
-    writable: WritableStream<Uint8Array>;
-};
-
 export let events: EventDefinition[] = [];
 
 export const query = <T extends Element>(selector: string): T => {
