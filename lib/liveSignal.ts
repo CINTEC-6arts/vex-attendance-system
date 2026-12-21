@@ -3,12 +3,7 @@ import type { LiveAnswerPayload, LiveOfferPayload } from "../src/core";
 export type LiveSignalPayload = LiveOfferPayload | LiveAnswerPayload;
 
 export function encodeLiveSignalPayload(payload: LiveSignalPayload): string {
-    return JSON.stringify([
-        payload.t === "webrtc-offer" ? "o" : "a",
-        payload.session,
-        payload.sdp.type,
-        payload.sdp.sdp || "",
-    ]);
+    return JSON.stringify(payload, null, 2);
 }
 
 export function decodeLiveSignalPayload(value: string): LiveSignalPayload {
@@ -16,10 +11,28 @@ export function decodeLiveSignalPayload(value: string): LiveSignalPayload {
     try {
         compact = JSON.parse(value) as unknown;
     } catch {
-        throw new Error("The compressed live-sync QR code is invalid.");
+        throw new Error("The live-sync signal is invalid.");
     }
     if (!Array.isArray(compact)) {
-        throw new Error("The compressed live-sync QR code is invalid.");
+        if (!compact || typeof compact !== "object") throw new Error("The live-sync signal is invalid.");
+        const signal = compact as {
+            t?: unknown;
+            v?: unknown;
+            session?: unknown;
+            sdp?: unknown;
+        };
+        if (!signal.sdp || typeof signal.sdp !== "object") throw new Error("The live-sync signal is invalid.");
+        const sdp = signal.sdp as { type?: unknown; sdp?: unknown };
+        if (typeof signal.session !== "string" || typeof sdp.sdp !== "string") {
+            throw new Error("The live-sync signal is invalid.");
+        }
+        if (signal.t === "webrtc-offer" && signal.v === 1 && sdp.type === "offer") {
+            return { t: "webrtc-offer", v: 1, session: signal.session, sdp: { type: "offer", sdp: sdp.sdp } };
+        }
+        if (signal.t === "webrtc-answer" && signal.v === 1 && sdp.type === "answer") {
+            return { t: "webrtc-answer", v: 1, session: signal.session, sdp: { type: "answer", sdp: sdp.sdp } };
+        }
+        throw new Error("The live-sync signal is invalid.");
     }
     let kind: unknown;
     let session: unknown;
@@ -30,7 +43,7 @@ export function decodeLiveSignalPayload(value: string): LiveSignalPayload {
     } else if (compact.length === 6) {
         const [legacyKind, eventId, hashPrefix, legacySession, legacySdpType, legacySdp] = compact;
         if (typeof eventId !== "string" || typeof hashPrefix !== "string") {
-            throw new Error("The compressed live-sync QR code is invalid.");
+            throw new Error("The live-sync signal is invalid.");
         }
         kind = legacyKind;
         session = legacySession;
@@ -42,7 +55,7 @@ export function decodeLiveSignalPayload(value: string): LiveSignalPayload {
         || (kind === "o" && sdpType !== "offer")
         || (kind === "a" && sdpType !== "answer")
         || typeof sdp !== "string") {
-        throw new Error("The compressed live-sync QR code is invalid.");
+        throw new Error("The live-sync signal is invalid.");
     }
     return kind === "o"
         ? { t: "webrtc-offer", v: 1, session, sdp: { type: "offer", sdp } }

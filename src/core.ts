@@ -99,10 +99,6 @@ export type LiveAnswerPayload = {
     session: string;
     sdp: RTCSessionDescriptionInit;
 };
-export type CompressionStreamConstructor = new (format: "gzip") => {
-    readable: ReadableStream<Uint8Array>;
-    writable: WritableStream<Uint8Array>;
-};
 export type DecompressionStreamConstructor = new (format: "gzip") => {
     readable: ReadableStream<Uint8Array>;
     writable: WritableStream<Uint8Array>;

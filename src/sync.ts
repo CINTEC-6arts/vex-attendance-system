@@ -501,18 +501,8 @@ async function applyLivePairingMethod(): Promise<void> {
     liveScanRunner();
 }
 
-function getCompressionStreamConstructor(): core.CompressionStreamConstructor | undefined {
-    return (globalThis as unknown as { CompressionStream?: core.CompressionStreamConstructor }).CompressionStream;
-}
-
 function getDecompressionStreamConstructor(): core.DecompressionStreamConstructor | undefined {
     return (globalThis as unknown as { DecompressionStream?: core.DecompressionStreamConstructor }).DecompressionStream;
-}
-
-function bytesToBase64Url(bytes: Uint8Array): string {
-    let binary = "";
-    bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
-    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 function base64UrlToBytes(value: string): Uint8Array {
@@ -521,19 +511,9 @@ function base64UrlToBytes(value: string): Uint8Array {
     return Uint8Array.from(binary, (character) => character.charCodeAt(0));
 }
 
-async function compressLiveQrPayload(payload: core.LiveOfferPayload | core.LiveAnswerPayload): Promise<{ prefix: "gzip" | "plain"; value: string }> {
-    const CompressionStreamImpl = getCompressionStreamConstructor();
-    if (!CompressionStreamImpl) throw new Error("Gzip QR compression is not supported by this browser.");
-    const stream = new Blob([encodeLiveSignalPayload(payload)]).stream().pipeThrough(new CompressionStreamImpl("gzip"));
-    return { prefix: "gzip", value: bytesToBase64Url(new Uint8Array(await new Response(stream).arrayBuffer())) };
-}
-
-async function decompressLiveQrPayload(value: string, compressed: boolean): Promise<core.LiveOfferPayload | core.LiveAnswerPayload> {
+async function decompressLegacyLiveQrPayload(value: string): Promise<core.LiveOfferPayload | core.LiveAnswerPayload> {
     const bytes = base64UrlToBytes(value);
     const DecompressionStreamImpl = getDecompressionStreamConstructor();
-    if (!compressed) {
-        return JSON.parse(new TextDecoder().decode(bytes)) as core.LiveOfferPayload | core.LiveAnswerPayload;
-    }
     if (!DecompressionStreamImpl) throw new Error("Gzip live-sync signals are not supported by this browser.");
 
     const exactBytes = new Uint8Array(bytes.byteLength);
@@ -887,9 +867,7 @@ async function createLiveHostOffer(): Promise<void> {
         session,
         sdp: peer.localDescription.toJSON(),
     };
-    const compressed = await compressLiveQrPayload(payload);
-    if (compressed.prefix !== "gzip") throw new Error("Gzip QR compression is required for live sync.");
-    const offerSignal = liveOfferCompressedPrefix + compressed.value;
+    const offerSignal = encodeLiveSignalPayload(payload);
     core.liveHostOfferText.value = offerSignal;
     updateLivePairingPresentation();
     const connectedDevices = getOpenHostChannelCount();
@@ -929,9 +907,29 @@ function isLiveAnswerPayload(value: unknown): value is core.LiveAnswerPayload {
         && typeof payload.sdp.sdp === "string";
 }
 
-async function joinLiveHostOffer(raw: string, compressed: boolean = false): Promise<void> {
-    const value = (compressed
-        ? await decompressLiveQrPayload(raw, true)
+async function handlePlainLiveSignal(raw: string, expectedRole?: LiveSyncRole): Promise<boolean> {
+    let payload: unknown;
+    try {
+        payload = JSON.parse(raw) as unknown;
+    } catch {
+        return false;
+    }
+    if (isLiveOfferPayload(payload)) {
+        if (expectedRole && expectedRole !== LiveSyncRole.CLIENT) return false;
+        await joinLiveHostOffer(raw);
+        return true;
+    }
+    if (isLiveAnswerPayload(payload)) {
+        if (expectedRole && expectedRole !== LiveSyncRole.HOST) return false;
+        await acceptLiveHostAnswer(raw);
+        return true;
+    }
+    return false;
+}
+
+async function joinLiveHostOffer(raw: string, legacyCompressed: boolean = false): Promise<void> {
+    const value = (legacyCompressed
+        ? await decompressLegacyLiveQrPayload(raw)
         : JSON.parse(raw)) as unknown;
     if (!isLiveOfferPayload(value)) {
         throw new Error("This live-sync offer is not valid.");
@@ -1015,9 +1013,7 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
         session: payload.session,
         sdp: clientPeer.localDescription.toJSON(),
     };
-    const compressedAnswer = await compressLiveQrPayload(answer);
-    if (compressedAnswer.prefix !== "gzip") throw new Error("Gzip QR compression is required for live sync.");
-    const answerSignal = liveAnswerCompressedPrefix + compressedAnswer.value;
+    const answerSignal = encodeLiveSignalPayload(answer);
     core.liveClientAnswerText.value = answerSignal;
     updateLivePairingPresentation();
     core.liveSyncMessage.textContent = livePairingMethod === "qr"
@@ -1029,10 +1025,10 @@ async function joinLiveHostOffer(raw: string, compressed: boolean = false): Prom
     await applyLivePairingMethod();
 }
 
-async function acceptLiveHostAnswer(raw: string, compressed: boolean = false): Promise<void> {
+async function acceptLiveHostAnswer(raw: string, legacyCompressed: boolean = false): Promise<void> {
     if (liveRole !== LiveSyncRole.HOST) throw new Error("This device is not hosting live sync.");
-    const value = (compressed
-        ? await decompressLiveQrPayload(raw, true)
+    const value = (legacyCompressed
+        ? await decompressLegacyLiveQrPayload(raw)
         : JSON.parse(raw)) as unknown;
     if (!isLiveAnswerPayload(value)) {
         throw new Error("This live-sync answer is not valid.");
@@ -1064,7 +1060,7 @@ async function handleLiveQr(raw: string): Promise<boolean> {
         await acceptLiveHostAnswer(raw.slice(liveAnswerPrefix.length));
         return true;
     }
-    return false;
+    return handlePlainLiveSignal(raw);
 }
 
 async function handleManualLiveSignal(raw: string, expectedRole: LiveSyncRole): Promise<void> {
@@ -1088,6 +1084,7 @@ async function handleManualLiveSignal(raw: string, expectedRole: LiveSyncRole): 
         await acceptLiveHostAnswer(signal.slice(liveAnswerPrefix.length));
         return;
     }
+    if (await handlePlainLiveSignal(signal, expectedRole)) return;
     throw new Error("Paste the guest's WebRTC answer.");
 }
 

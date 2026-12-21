@@ -31,7 +31,9 @@ after the data channel opens.
 
 Offers and answers contain only a type marker, session ID, and WebRTC SDP.
 They do not require or include event IDs, access levels, or dataset
-fingerprints. New signals are compressed for QR display and copy-and-paste.
+fingerprints. New signals are pretty-printed JSON and are not compressed, so
+the full SDP can be inspected before simplifying it. Previously generated
+compressed signals remain accepted.
 
 ```json
 {
