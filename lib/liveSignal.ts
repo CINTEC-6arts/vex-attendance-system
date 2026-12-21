@@ -161,7 +161,7 @@ function buildSdp(type: LiveSignalDescription["type"], fingerprint: Uint8Array, 
     ].join("\r\n");
 }
 
-export function encodeLiveSignalPayload(type: LiveSignalDescription["type"], sdp: string): string {
+export function encodeLiveSignalBytes(type: LiveSignalDescription["type"], sdp: string): Uint8Array {
     const { fingerprint, ufrag, password, ipv4Candidates, fallbackCandidates } = parseDescription(sdp);
     const hasIpv4Candidates = ipv4Candidates.length > 0;
     const candidateCount = hasIpv4Candidates ? ipv4Candidates.length : 1;
@@ -210,11 +210,18 @@ export function encodeLiveSignalPayload(type: LiveSignalDescription["type"], sdp
             offset += candidateBytes.length;
         });
     }
-    return bytesToBase64Url(bytes);
+    return bytes;
 }
 
-export function decodeLiveSignalPayload(value: string): LiveSignalDescription {
-    const bytes = base64UrlToBytes(value);
+export function encodeLiveSignalPayload(type: LiveSignalDescription["type"], sdp: string): string {
+    return bytesToBase64Url(encodeLiveSignalBytes(type, sdp));
+}
+
+export function decodeLiveSignalTokenBytes(value: string): Uint8Array {
+    return base64UrlToBytes(value);
+}
+
+export function decodeLiveSignalBytes(bytes: Uint8Array): LiveSignalDescription {
     if (bytes.length < 1 + 32 + 1 + 1 + 1 + 6) throw new Error("The compact WebRTC signal is incomplete.");
     const header = bytes[0];
     const type = header & 1 ? "answer" : "offer";
@@ -268,4 +275,8 @@ export function decodeLiveSignalPayload(value: string): LiveSignalDescription {
     if (offset !== bytes.length) throw new Error("The compact WebRTC signal contains unexpected trailing data.");
     if (hasIpv4Sentinel && !hasExtensions) throw new Error("The compact WebRTC signal has no usable ICE candidates.");
     return { type, sdp: buildSdp(type, fingerprint, ufrag, password, candidates) };
+}
+
+export function decodeLiveSignalPayload(value: string): LiveSignalDescription {
+    return decodeLiveSignalBytes(decodeLiveSignalTokenBytes(value));
 }

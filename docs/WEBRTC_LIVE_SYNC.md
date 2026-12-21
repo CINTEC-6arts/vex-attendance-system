@@ -29,10 +29,11 @@ after the data channel opens.
 
 ## Compact signalling token
 
-The host offer and guest answer are encoded as unpadded Base64URL text. The
-same token is used in QR and copy-and-paste mode. It is an encoding, not
-encryption; it contains the ICE credentials, DTLS fingerprint, and network
-candidates needed to establish the connection.
+The host offer and guest answer use the same compact binary payload in both
+pairing methods. QR codes carry the raw bytes in QR byte mode; copy-and-paste
+uses an unpadded Base64URL representation of those bytes. The text encoding is
+not encryption. The payload contains the ICE credentials, DTLS fingerprint,
+and network candidates needed to establish the connection.
 
 The decoded binary layout is:
 

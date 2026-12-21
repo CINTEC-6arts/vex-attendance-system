@@ -5,7 +5,9 @@ import * as app from "./app";
 import { packInspectionStatuses, unpackInspectionStatuses } from "../lib/inspectionSync";
 import { createPermissiveLiveSnapshot } from "../lib/liveSyncPayload";
 import {
+    decodeLiveSignalBytes,
     decodeLiveSignalPayload,
+    decodeLiveSignalTokenBytes,
     encodeLiveSignalPayload,
     type LiveSignalDescription,
 } from "../lib/liveSignal";
@@ -221,6 +223,22 @@ async function detectQrCode(
     context.drawImage(video, 0, 0, canvas.width, canvas.height);
     const image = context.getImageData(0, 0, canvas.width, canvas.height);
     return jsQR(image.data, image.width, image.height)?.data;
+}
+
+function detectLiveQrCode(
+    video: HTMLVideoElement,
+    canvas: HTMLCanvasElement,
+    context: CanvasRenderingContext2D | null,
+): { data: string; bytes: Uint8Array } | undefined {
+    if (!context) return undefined;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const image = context.getImageData(0, 0, canvas.width, canvas.height);
+    const detected = jsQR(image.data, image.width, image.height);
+    return detected
+        ? { data: detected.data, bytes: Uint8Array.from(detected.binaryData) }
+        : undefined;
 }
 
 function stopAfterScanError(video: HTMLVideoElement, scanError: unknown): void {
@@ -490,7 +508,10 @@ async function applyLivePairingMethod(): Promise<void> {
         ? core.liveHostOfferText.value
         : core.liveClientAnswerText.value;
     if (signal) {
-        await QRCode.toCanvas(core.liveSyncCanvas, signal, {
+        await QRCode.toCanvas(core.liveSyncCanvas, [{
+            mode: "byte",
+            data: decodeLiveSignalTokenBytes(signal),
+        }], {
             errorCorrectionLevel: "L",
             margin: 2,
             width: 420,
@@ -990,6 +1011,20 @@ async function handleLiveQr(raw: string): Promise<boolean> {
     } catch {
         return false;
     }
+    return applyLiveSignal(payload);
+}
+
+async function handleLiveQrBytes(raw: Uint8Array): Promise<boolean> {
+    let payload: LiveSignalDescription;
+    try {
+        payload = decodeLiveSignalBytes(raw);
+    } catch {
+        return false;
+    }
+    return applyLiveSignal(payload);
+}
+
+async function applyLiveSignal(payload: LiveSignalDescription): Promise<boolean> {
     if (payload.type === "offer") await joinLiveHostOffer(payload);
     else await acceptLiveHostAnswer(payload);
     return true;
@@ -1395,17 +1430,12 @@ async function openLiveSync(): Promise<void> {
     }
     updateLivePairingPresentation();
     liveScanRunner = null;
-    const BarcodeDetectorConstructor = window.BarcodeDetector;
-    const detector = BarcodeDetectorConstructor
-        ? new BarcodeDetectorConstructor({ formats: ["qr_code"] })
-        : null;
     const scan = async (): Promise<void> => {
         if (!liveScanLoopActive || !syncStream || core.liveSyncVideo.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
-        let rawValue: string | undefined;
+        let detected: { data: string; bytes: Uint8Array } | undefined;
         try {
-            rawValue = await detectQrCode(
+            detected = detectLiveQrCode(
                 core.liveSyncVideo,
-                detector,
                 core.liveSyncScanCanvas,
                 core.liveSyncScanContext,
             );
@@ -1414,13 +1444,16 @@ async function openLiveSync(): Promise<void> {
             return;
         }
         if (!liveScanLoopActive || livePairingMethod !== "qr") return;
-        if (rawValue) {
+        if (detected) {
             const now = Date.now();
-            if (rawValue !== lastScannedPayload || now - lastScannedAt > 1500) {
-                lastScannedPayload = rawValue;
+            const scanKey = detected.bytes.join(",");
+            if (scanKey !== lastScannedPayload || now - lastScannedAt > 1500) {
+                lastScannedPayload = scanKey;
                 lastScannedAt = now;
                 try {
-                    await applySyncPayload(rawValue);
+                    if (!await handleLiveQrBytes(detected.bytes)) {
+                        await applySyncPayload(detected.data);
+                    }
                 } catch (syncError) {
                     core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
                 }

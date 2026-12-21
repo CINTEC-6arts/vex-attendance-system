@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { decodeLiveSignalPayload, encodeLiveSignalPayload } from "../lib/liveSignal";
+import * as QRCode from "qrcode";
+import jsQR from "jsqr";
+import {
+    decodeLiveSignalBytes,
+    decodeLiveSignalPayload,
+    decodeLiveSignalTokenBytes,
+    encodeLiveSignalBytes,
+    encodeLiveSignalPayload,
+} from "../lib/liveSignal";
 
 const fingerprint = "1F:30:4E:E5:FF:6D:2D:BC:4F:BB:2B:9E:33:62:9E:C9:54:FA:31:AA:8D:25:F2:3B:FA:97:C0:F3:FB:D3:A3:D9";
 
@@ -41,6 +49,40 @@ test("single-candidate signals use the compact fixed header and reconstruct the 
     expect(decodeLiveSignalPayload(token).sdp).toContain(`a=fingerprint:sha-256 ${fingerprint}`);
     expect(decodeLiveSignalPayload(token).sdp).toContain("a=ice-ufrag:HQTP");
     expect(decodeLiveSignalPayload(token).sdp).toContain("a=ice-pwd:h7kLTMZ1YdfA6pZqPGW7tz0x");
+});
+
+test("QR binary and copy-and-paste tokens represent the same compact payload", () => {
+    const sdp = description(["candidate:1 1 udp 2122260223 192.168.1.2 54682 typ host generation 0"]);
+    const bytes = encodeLiveSignalBytes("offer", sdp);
+    const token = encodeLiveSignalPayload("offer", sdp);
+    const binaryQr = QRCode.create([{ mode: "byte", data: bytes }], { errorCorrectionLevel: "L" });
+    const textQr = QRCode.create(token, { errorCorrectionLevel: "L" });
+    const scale = 4;
+    const quietZone = 4;
+    const width = (binaryQr.modules.size + quietZone * 2) * scale;
+    const pixels = new Uint8ClampedArray(width * width * 4).fill(255);
+    for (let row = 0; row < binaryQr.modules.size; row += 1) {
+        for (let column = 0; column < binaryQr.modules.size; column += 1) {
+            if (!binaryQr.modules.get(row, column)) continue;
+            for (let y = 0; y < scale; y += 1) {
+                for (let x = 0; x < scale; x += 1) {
+                    const pixel = ((row + quietZone) * scale + y) * width * 4
+                        + ((column + quietZone) * scale + x) * 4;
+                    pixels[pixel] = 0;
+                    pixels[pixel + 1] = 0;
+                    pixels[pixel + 2] = 0;
+                }
+            }
+        }
+    }
+
+    expect(bytes).toEqual(decodeLiveSignalTokenBytes(token));
+    expect(binaryQr.segments[0]?.mode.id).toBe("Byte");
+    expect(binaryQr.version).toBeLessThan(textQr.version);
+    expect(jsQR(pixels, width, width)?.binaryData).toEqual([...bytes]);
+    expect(decodeLiveSignalBytes(bytes)).toMatchObject({ type: "offer" });
+    expect(decodeLiveSignalBytes(bytes).sdp).toContain("192.168.1.2 54682 typ host");
+    expect(decodeLiveSignalPayload(token).sdp).toContain("192.168.1.2 54682 typ host");
 });
 
 test("answer role is encoded in bit zero", () => {
