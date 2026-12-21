@@ -7,7 +7,15 @@ function state(
     inspectionHash: string | null = null,
     eventId: string | null = "event-1",
 ): LivePeerSyncState {
-    return { v: 1, eventId, accessLevel, datasetHash, inspectionHash };
+    return {
+        v: 1,
+        deviceId: "device",
+        eventId,
+        accessLevel,
+        proofRequired: false,
+        datasetHash,
+        inspectionHash,
+    };
 }
 
 test("live connection needs a selected event and access state before syncing", () => {

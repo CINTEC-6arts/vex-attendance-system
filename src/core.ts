@@ -1,5 +1,6 @@
 
 import { createChangelogEntry, type ChangelogChange, type ChangelogEntry } from "../lib/changelog";
+import type { LiveSyncMetadata } from "../lib/liveSyncRevision";
 import { mergeNoteEntries, type NoteEntry } from "../lib/notes";
 import { removedStudentKey } from "../lib/removedStudents";
 
@@ -71,6 +72,7 @@ export type SyncPayload = {
     r: number[];
     d: SyncDevice;
     n: SyncNotes;
+    live?: LiveSyncMetadata;
 };
 export type SyncDevice = {
     id: string;
@@ -86,6 +88,7 @@ export type ParsedSyncPayload = {
     r?: number[];
     d?: SyncDevice;
     n?: SyncNotes;
+    live?: LiveSyncMetadata;
 };
 export let events: EventDefinition[] = [];
 
@@ -105,6 +108,8 @@ export const state = {
     records: [] as RecordEntry[],
     teams: [] as InspectionTeam[],
     accessLevel: null as AccessLevel | null,
+    liveSyncProofKey: null as CryptoKey | null,
+    liveSyncProofRequired: false,
     eventId: "",
     query: "",
     teamCode: "",
@@ -223,6 +228,8 @@ export const cameraSelect = query<HTMLSelectElement>("#camera-select");
 export const liveCameraSelectWrap = query<HTMLElement>("#live-camera-select-wrap");
 export const liveCameraSelect = query<HTMLSelectElement>("#live-camera-select");
 export const liveSyncDeviceCount = query<HTMLElement>("#live-sync-device-count");
+export const liveHostPeerPanel = query<HTMLElement>("#live-host-peer-panel");
+export const liveHostPeerList = query<HTMLUListElement>("#live-host-peer-list");
 export const closeSyncButton = query<HTMLButtonElement>("#close-sync");
 export const syncReviewDialog = query<HTMLDialogElement>("#sync-review-dialog");
 export const syncReviewSummary = query<HTMLElement>("#sync-review-summary");

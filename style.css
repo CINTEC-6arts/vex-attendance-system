@@ -1265,6 +1265,72 @@ select:focus {
     color: var(--success);
 }
 
+.live-host-peer-panel {
+    display: grid;
+    gap: 8px;
+    margin: 0 0 10px;
+    padding: 12px;
+    border: 1px solid var(--line-muted);
+    border-radius: 12px;
+    background: var(--surface-panel);
+}
+
+.live-host-peer-panel[hidden] {
+    display: none;
+}
+
+.live-host-peer-heading h3,
+.live-host-peer-heading p {
+    margin: 0;
+}
+
+.live-host-peer-heading h3 {
+    font-size: 14px;
+}
+
+.live-host-peer-heading p,
+.live-host-peer-state {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.live-host-peer-list {
+    display: grid;
+    gap: 8px;
+    max-height: 220px;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+}
+
+.live-host-peer-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line-muted);
+}
+
+.live-host-peer-info {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+}
+
+.live-host-peer-actions {
+    display: flex;
+    flex-shrink: 0;
+    gap: 6px;
+}
+
+.live-host-peer-actions button {
+    min-height: 36px;
+    padding: 0 10px;
+    font-size: 12px;
+}
+
 .live-pairing-method {
     position: relative;
     isolation: isolate;

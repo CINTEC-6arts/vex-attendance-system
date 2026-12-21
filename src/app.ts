@@ -12,6 +12,7 @@ import type { PackedEventData } from "../lib/types";
 const packedEvents = new Map<string, PackedEventData>();
 let isCheckingPassword = false;
 let confidentialRetryUsed = false;
+let remoteDowngradeRequiresReauth = false;
 
 core.passwordDialog.addEventListener("cancel", (cancelEvent) => {
     if (isCheckingPassword) cancelEvent.preventDefault();
@@ -296,7 +297,7 @@ function updateAccessControls(): void {
     core.chooseLiveSyncButton.hidden = false;
     core.chooseQrSyncButton.hidden = !core.state.accessLevel;
     core.hostWebRTCButton.hidden = false;
-    core.retryConfidentialAccessButton.hidden = !event?.access.permissive
+    core.retryConfidentialAccessButton.hidden = (!event?.access.permissive && !remoteDowngradeRequiresReauth)
         || (core.state.accessLevel === "permissive" && confidentialRetryUsed)
         || !core.state.accessLevel;
     const accessAction = confidential
@@ -346,8 +347,10 @@ async function loadEventData(requiredTier?: core.AccessLevel) {
         core.submitPasswordButton.disabled = false;
         core.passwordProgress.hidden = true;
     }
-    const { files, tier } = loaded;
+    const { files, tier, liveSyncProofKey, requiresLiveSyncProof } = loaded;
     core.state.accessLevel = tier;
+    core.state.liveSyncProofKey = liveSyncProofKey;
+    core.state.liveSyncProofRequired = requiresLiveSyncProof;
     updateAccessControls();
     core.loadingProgress.value = 1;
     if (tier === "permissive") {
@@ -1067,8 +1070,11 @@ function clearEventFilters() {
 export async function switchEvent(eventId: string) {
     if (eventId && !core.events.some((event) => event.id === eventId)) return;
     confidentialRetryUsed = false;
+    remoteDowngradeRequiresReauth = false;
     core.state.eventId = eventId;
     core.state.accessLevel = null;
+    core.state.liveSyncProofKey = null;
+    core.state.liveSyncProofRequired = false;
     core.state.records = [];
     core.state.teams = [];
     updateAccessControls();
@@ -1098,6 +1104,8 @@ export async function switchEvent(eventId: string) {
         render();
     } catch (loadError) {
         core.state.accessLevel = null;
+        core.state.liveSyncProofKey = null;
+        core.state.liveSyncProofRequired = false;
         core.state.records = [];
         core.state.teams = [];
         updateAccessControls();
@@ -1116,6 +1124,43 @@ export async function switchEvent(eventId: string) {
     }
 }
 
+function downgradeToPermissive(remote: boolean = false): void {
+    if (!core.state.eventId || core.state.accessLevel !== "confidential") return;
+    if (!remote) remoteDowngradeRequiresReauth = false;
+    const teams = new Map<string, core.InspectionTeam>();
+    core.state.records.forEach((record) => {
+        const team = {
+            teamCode: record.teamCode,
+            division: record.division,
+            organisation: record.organisation,
+        };
+        teams.set(`${team.teamCode}|${team.division}|${team.organisation}`, team);
+    });
+    const imagePrefix = `${getAssetPaths(core.state.eventId).images}`;
+    core.preloadedImages.forEach((url, key) => {
+        if (!key.startsWith(imagePrefix)) return;
+        URL.revokeObjectURL(url);
+        core.preloadedImages.delete(key);
+    });
+    core.state.teams = [...teams.values()];
+    core.state.records = [];
+    core.state.accessLevel = "permissive";
+    core.state.liveSyncProofKey = null;
+    core.state.liveSyncProofRequired = false;
+    confidentialRetryUsed = false;
+    updateAccessControls();
+    populateTeams();
+    core.statusElement.textContent = `${core.state.teams.length} teams available for inspection`;
+    render();
+    broadcastLiveSyncState();
+}
+
+export function applyRemotePermissiveDowngrade(): void {
+    remoteDowngradeRequiresReauth = true;
+    downgradeToPermissive(true);
+    updateAccessControls();
+}
+
 export async function retryConfidentialAccess(): Promise<void> {
     if (!core.state.eventId) return;
     if (core.state.accessLevel === "confidential") {
@@ -1124,29 +1169,7 @@ export async function retryConfidentialAccess(): Promise<void> {
             { title: "Switch to permissive mode?", confirmLabel: "Switch" },
         );
         if (!confirmed) return;
-        const teams = new Map<string, core.InspectionTeam>();
-        core.state.records.forEach((record) => {
-            const team = {
-                teamCode: record.teamCode,
-                division: record.division,
-                organisation: record.organisation,
-            };
-            teams.set(`${team.teamCode}|${team.division}|${team.organisation}`, team);
-        });
-        const imagePrefix = `${getAssetPaths(core.state.eventId).images}`;
-        core.preloadedImages.forEach((url, key) => {
-            if (!key.startsWith(imagePrefix)) return;
-            URL.revokeObjectURL(url);
-            core.preloadedImages.delete(key);
-        });
-        core.state.teams = [...teams.values()];
-        core.state.records = [];
-        core.state.accessLevel = "permissive";
-        updateAccessControls();
-        populateTeams();
-        core.statusElement.textContent = `${core.state.teams.length} teams available for inspection`;
-        render();
-        broadcastLiveSyncState();
+        downgradeToPermissive();
         return;
     }
     if (core.state.accessLevel !== "permissive" || confidentialRetryUsed) return;
@@ -1154,13 +1177,14 @@ export async function retryConfidentialAccess(): Promise<void> {
     try {
         await loadEventData("confidential");
         confidentialRetryUsed = true;
+        remoteDowngradeRequiresReauth = false;
+        updateAccessControls();
         broadcastLiveSyncState();
         populateTeams();
         core.statusElement.textContent = `${core.state.records.length} total entries`;
         render();
     } catch (loadError) {
         if (loadError instanceof PasswordCancelledError) return;
-        confidentialRetryUsed = true;
         core.state.accessLevel = "permissive";
         core.state.records = [];
         core.state.teams = inspectionTeams;

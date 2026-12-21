@@ -2,10 +2,13 @@ import type { AccessLevel } from "../src/core";
 
 export type LivePeerSyncState = {
     v: 1;
+    deviceId: string;
     eventId: string | null;
     accessLevel: AccessLevel | null;
+    proofRequired: boolean;
     datasetHash: string | null;
     inspectionHash: string | null;
+    sessionId?: string;
 };
 
 export function getLiveSyncDataTier(

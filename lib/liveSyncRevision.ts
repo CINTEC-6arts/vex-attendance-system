@@ -1,0 +1,94 @@
+export type LiveSyncRevision = {
+    counter: number;
+    deviceId: string;
+};
+
+export type LiveSyncRevisionEntry = [index: number, counter: number, deviceIndex: number];
+
+export type LiveSyncRevisions = {
+    defaultDeviceId: string;
+    devices: string[];
+    attendance: LiveSyncRevisionEntry[];
+    inspection: LiveSyncRevisionEntry[];
+    removedStudents: LiveSyncRevisionEntry[];
+};
+
+export type LiveSyncMetadata = {
+    sequence: number;
+    revisions: LiveSyncRevisions;
+};
+
+export type LiveSyncStatusRevisions = {
+    attendance: LiveSyncRevision[];
+    inspection: LiveSyncRevision[];
+    removedStudents: LiveSyncRevision[];
+};
+
+export function compareLiveSyncRevisions(left: LiveSyncRevision, right: LiveSyncRevision): number {
+    if (left.counter !== right.counter) return left.counter - right.counter;
+    if (left.deviceId === right.deviceId) return 0;
+    return left.deviceId < right.deviceId ? -1 : 1;
+}
+
+export function encodeLiveSyncRevisions(
+    revisions: LiveSyncStatusRevisions,
+    preferredDefaultDeviceId: string,
+): LiveSyncRevisions {
+    const baselineCounts = new Map<string, number>();
+    [
+        ...revisions.attendance,
+        ...revisions.inspection,
+        ...revisions.removedStudents,
+    ].forEach((revision) => {
+        if (revision.counter === 0) {
+            baselineCounts.set(revision.deviceId, (baselineCounts.get(revision.deviceId) || 0) + 1);
+        }
+    });
+    const defaultDeviceId = [...baselineCounts.entries()]
+        .sort(([leftId, leftCount], [rightId, rightCount]) =>
+            rightCount - leftCount
+            || Number(rightId === preferredDefaultDeviceId) - Number(leftId === preferredDefaultDeviceId)
+            || (leftId < rightId ? -1 : leftId > rightId ? 1 : 0)
+        )[0]?.[0] || preferredDefaultDeviceId;
+    const devices: string[] = [];
+    const deviceIndices = new Map<string, number>();
+    const encode = (items: LiveSyncRevision[]): LiveSyncRevisionEntry[] =>
+        items.flatMap((revision, index) => {
+            if (revision.counter === 0 && revision.deviceId === defaultDeviceId) return [];
+            let deviceIndex = deviceIndices.get(revision.deviceId);
+            if (deviceIndex === undefined) {
+                deviceIndex = devices.length;
+                devices.push(revision.deviceId);
+                deviceIndices.set(revision.deviceId, deviceIndex);
+            }
+            return [[index, revision.counter, deviceIndex] as LiveSyncRevisionEntry];
+        });
+    return {
+        defaultDeviceId,
+        devices,
+        attendance: encode(revisions.attendance),
+        inspection: encode(revisions.inspection),
+        removedStudents: encode(revisions.removedStudents),
+    };
+}
+
+export function decodeLiveSyncRevisions(
+    revisions: LiveSyncRevisions,
+    lengths: { attendance: number; inspection: number; removedStudents: number },
+): LiveSyncStatusRevisions {
+    const decode = (entries: LiveSyncRevisionEntry[], length: number): LiveSyncRevision[] => {
+        const decoded = Array.from(
+            { length },
+            () => ({ counter: 0, deviceId: revisions.defaultDeviceId }),
+        );
+        entries.forEach(([index, counter, deviceIndex]) => {
+            decoded[index] = { counter, deviceId: revisions.devices[deviceIndex] };
+        });
+        return decoded;
+    };
+    return {
+        attendance: decode(revisions.attendance, lengths.attendance),
+        inspection: decode(revisions.inspection, lengths.inspection),
+        removedStudents: decode(revisions.removedStudents, lengths.removedStudents),
+    };
+}
