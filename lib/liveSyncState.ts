@@ -3,6 +3,7 @@ import type { AccessLevel } from "../src/core";
 export type LivePeerSyncState = {
     v: 1;
     deviceId: string;
+    deviceName: string;
     eventId: string | null;
     accessLevel: AccessLevel | null;
     proofRequired: boolean;

@@ -41,10 +41,10 @@
                             <button id="sync-attendance" class="clear-filters icon-action" type="button" aria-label="Sync attendance" title="Sync attendance" hidden>
                                 <span class="material-symbols-outlined" aria-hidden="true">sync</span>
                             </button>
-                            <span id="live-sync-indicator" class="live-sync-indicator" hidden aria-label="Live sync inactive" title="Live sync inactive">
+                            <button id="live-sync-indicator" class="live-sync-indicator" type="button" hidden aria-label="Live sync inactive" title="Live sync inactive">
                                 <span class="live-sync-dot" aria-hidden="true"><span id="live-sync-device-count">0</span></span>
                                 <span class="live-sync-indicator-label">Live</span>
-                            </span>
+                            </button>
                         </div>
                         <button id="toggle-teams" class="clear-filters icon-action" type="button" aria-label="Expand all teams" title="Expand all teams" data-confidential-only hidden>
                             <span id="toggle-teams-icon" class="material-symbols-outlined" aria-hidden="true">expand_content</span>
@@ -128,6 +128,9 @@
                     </div>
                     <div class="toolbar">
                         <p id="result-count" class="result-count"></p>
+                        <label class="device-name-control">
+                            <input id="device-name-input" type="text" maxlength="40" autocomplete="off" aria-label="Device name" title="Name this device" />
+                        </label>
                         <time id="current-date-time" class="current-date-time" aria-label="Current local date and time"></time>
                         <span id="status" class="status"></span>
                     </div>
@@ -265,13 +268,6 @@
                         <span id="live-sync-status" class="status">Live sync is disconnected</span>
                     </div>
                 </div>
-                <section id="live-host-peer-panel" class="live-host-peer-panel" hidden aria-label="Connected clients">
-                    <div class="live-host-peer-heading">
-                        <h3>Connected clients</h3>
-                        <p>After a refresh, clients need a fresh pairing offer.</p>
-                    </div>
-                    <ul id="live-host-peer-list" class="live-host-peer-list"></ul>
-                </section>
                 <div class="sync-panels">
                     <section id="live-qr-panel" class="sync-panel">
                         <div class="sync-panel-heading">
@@ -349,6 +345,20 @@
                 </section>
             </div>
         </dialog>
+        <dialog id="live-host-peer-dialog" class="live-host-peer-dialog" aria-labelledby="live-host-peer-heading">
+            <div class="sync-dialog-content">
+                <button id="close-live-host-peers" class="clear-filters icon-action sync-close" type="button" aria-label="Close connected clients" title="Close">
+                    <span class="material-symbols-outlined" aria-hidden="true">close</span>
+                </button>
+                <section id="live-host-peer-panel" class="live-host-peer-panel" hidden aria-label="Connected clients">
+                    <div class="live-host-peer-heading">
+                        <h2 id="live-host-peer-heading">Connected clients</h2>
+                        <p>After a refresh, clients need a fresh pairing offer.</p>
+                    </div>
+                    <ul id="live-host-peer-list" class="live-host-peer-list"></ul>
+                </section>
+            </div>
+        </dialog>
         <dialog id="error-dialog" class="error-dialog">
             <div class="error-dialog-content">
                 <button id="close-error" class="clear-filters icon-action sync-close" type="button" aria-label="Close error" title="Close error">
@@ -419,7 +429,7 @@
                 <button id="close-live-sync-success" class="clear-filters icon-action sync-close" type="button" aria-label="Close success message" title="Close success message">
                     <span class="material-symbols-outlined" aria-hidden="true">close</span>
                 </button>
-                <span class="material-symbols-outlined sync-success-icon" aria-hidden="true">check_circle</span>
+                <span id="live-sync-success-icon" class="material-symbols-outlined sync-success-icon" aria-hidden="true">check_circle</span>
                 <h2>Live sync</h2>
                 <p id="live-sync-success-message"></p>
             </div>

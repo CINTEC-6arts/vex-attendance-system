@@ -1155,10 +1155,12 @@ function downgradeToPermissive(remote: boolean = false): void {
     broadcastLiveSyncState();
 }
 
-export function applyRemotePermissiveDowngrade(): void {
+export function applyRemotePermissiveDowngrade(): boolean {
+    const alreadyForced = remoteDowngradeRequiresReauth;
     remoteDowngradeRequiresReauth = true;
     downgradeToPermissive(true);
     updateAccessControls();
+    return !alreadyForced;
 }
 
 export async function retryConfidentialAccess(): Promise<void> {

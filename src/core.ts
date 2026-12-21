@@ -124,8 +124,20 @@ export const state = {
     studentNotes: JSON.parse(localStorage.getItem("student-notes") || "{}") as Record<string, NoteEntry>,
     removedStudents: JSON.parse(localStorage.getItem("removed-students") || "{}") as Record<string, boolean>,
     deviceId: localStorage.getItem("attendance-device-id") || crypto.randomUUID(),
+    deviceName: localStorage.getItem("attendance-device-name")?.trim().slice(0, 40) || "My Device",
 };
 localStorage.setItem("attendance-device-id", state.deviceId);
+export function setDeviceName(value: string): boolean {
+    const name = value.trim().slice(0, 40) || "My Device";
+    if (name === state.deviceName) {
+        deviceNameInput.value = name;
+        return false;
+    }
+    state.deviceName = name;
+    deviceNameInput.value = name;
+    localStorage.setItem("attendance-device-name", name);
+    return true;
+}
 export const searchInput = query<HTMLInputElement>("#search");
 export const clearButton = query<HTMLButtonElement>("#clear");
 export const eventFilter = query<HTMLSelectElement>("#event-filter");
@@ -143,6 +155,8 @@ export const pageEyebrow = query<HTMLElement>(".eyebrow");
 export const pageTitle = query<HTMLElement>("h1");
 export const resultCount = query<HTMLElement>("#result-count");
 export const statusElement = query<HTMLElement>("#status");
+export const deviceNameInput = query<HTMLInputElement>("#device-name-input");
+deviceNameInput.value = state.deviceName;
 export const loadingProgress = query<HTMLProgressElement>("#loading-progress");
 export const error = query<HTMLElement>("#error");
 export const errorDialog = query<HTMLDialogElement>("#error-dialog");
@@ -217,10 +231,11 @@ export const liveScannerPanel = query<HTMLElement>("#live-scanner-panel");
 export const liveSyncStatus = query<HTMLElement>("#live-sync-status");
 export const liveSyncSuccessDialog = query<HTMLDialogElement>("#live-sync-success-dialog");
 export const liveSyncSuccessMessage = query<HTMLElement>("#live-sync-success-message");
+export const liveSyncSuccessIcon = query<HTMLElement>("#live-sync-success-icon");
 export const closeLiveSyncSuccessButton = query<HTMLButtonElement>("#close-live-sync-success");
 export const liveConflictPendingDialog = query<HTMLDialogElement>("#live-conflict-pending-dialog");
 export const liveConflictPendingMessage = query<HTMLElement>("#live-conflict-pending-message");
-export const liveSyncIndicator = query<HTMLElement>("#live-sync-indicator");
+export const liveSyncIndicator = query<HTMLButtonElement>("#live-sync-indicator");
 export const syncToast = query<HTMLElement>("#sync-toast");
 export const syncToastMessage = query<HTMLElement>("#sync-toast-message");
 export const cameraSelectWrap = query<HTMLElement>("#camera-select-wrap");
@@ -230,6 +245,8 @@ export const liveCameraSelect = query<HTMLSelectElement>("#live-camera-select");
 export const liveSyncDeviceCount = query<HTMLElement>("#live-sync-device-count");
 export const liveHostPeerPanel = query<HTMLElement>("#live-host-peer-panel");
 export const liveHostPeerList = query<HTMLUListElement>("#live-host-peer-list");
+export const liveHostPeerDialog = query<HTMLDialogElement>("#live-host-peer-dialog");
+export const closeLiveHostPeersButton = query<HTMLButtonElement>("#close-live-host-peers");
 export const closeSyncButton = query<HTMLButtonElement>("#close-sync");
 export const syncReviewDialog = query<HTMLDialogElement>("#sync-review-dialog");
 export const syncReviewSummary = query<HTMLElement>("#sync-review-summary");

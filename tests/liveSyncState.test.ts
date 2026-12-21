@@ -10,6 +10,7 @@ function state(
     return {
         v: 1,
         deviceId: "device",
+        deviceName: "Test device",
         eventId,
         accessLevel,
         proofRequired: false,
