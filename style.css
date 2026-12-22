@@ -832,13 +832,31 @@ select:focus {
 
 .toolbar {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1fr);
+    grid-template-columns: auto auto auto;
     align-items: center;
     column-gap: 12px;
     flex: 0 0 100%;
     width: 100%;
     margin: 0;
     padding-top: 2px;
+}
+
+.toolbar-center {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: nowrap;
+    gap: 6px;
+}
+
+.toolbar-center .dot {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 0;
+    color: var(--muted);
+    font-weight: 700;
+    margin-right: 4px;
 }
 
 .device-name-control {
@@ -849,14 +867,17 @@ select:focus {
 
 .device-name-control input {
     box-sizing: border-box;
-    width: min(180px, 28vw);
-    padding: 3px 6px;
+    field-sizing: content;
+    min-width: 0;
+    padding: 2px 4px;
     border: 1px solid transparent;
     border-radius: 6px;
     background: transparent;
     color: var(--muted);
     font: inherit;
     text-align: right;
+    height: min-content;
+    min-height: 0;
 }
 
 .device-name-control input:hover,
@@ -1426,6 +1447,7 @@ select:focus {
 #live-sync-success-dialog[data-state="warning"] .sync-success-icon {
     color: var(--warning);
 }
+
 .live-pairing-method {
     position: relative;
     isolation: isolate;

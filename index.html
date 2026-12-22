@@ -29,13 +29,29 @@
                             <span class="material-symbols-outlined select-arrow" aria-hidden="true">expand_more</span>
                         </label>
                         <div class="actions">
-                            <button id="export-attendance" class="clear-filters icon-action" type="button" aria-label="Export attendance data" title="Export attendance data" data-confidential-only hidden>
+                            <button
+                                id="export-attendance"
+                                class="clear-filters icon-action"
+                                type="button"
+                                aria-label="Export attendance data"
+                                title="Export attendance data"
+                                data-confidential-only
+                                hidden
+                            >
                                 <span class="material-symbols-outlined" aria-hidden="true">download</span>
                             </button>
                             <button id="retry-confidential-access" class="clear-filters icon-action" type="button" aria-label="Try confidential access" title="Try confidential access" hidden>
                                 <span class="material-symbols-outlined" aria-hidden="true">lock_open</span>
                             </button>
-                            <button id="reset-attendance" class="action-button secondary danger icon-action" type="button" aria-label="Reset event data" title="Reset event data" data-confidential-only hidden>
+                            <button
+                                id="reset-attendance"
+                                class="action-button secondary danger icon-action"
+                                type="button"
+                                aria-label="Reset event data"
+                                title="Reset event data"
+                                data-confidential-only
+                                hidden
+                            >
                                 <span class="material-symbols-outlined" aria-hidden="true">delete</span>
                             </button>
                             <button id="sync-attendance" class="clear-filters icon-action" type="button" aria-label="Sync attendance" title="Sync attendance" hidden>
@@ -88,7 +104,14 @@
                         </fieldset>
                         <fieldset id="status-filter" class="checkbox-filter" data-confidential-only hidden>
                             <legend>
-                                <button id="status-mode-toggle" class="status-mode-toggle" type="button" aria-label="Switch to student status filter" title="Switch to student status filter" aria-pressed="true">
+                                <button
+                                    id="status-mode-toggle"
+                                    class="status-mode-toggle"
+                                    type="button"
+                                    aria-label="Switch to student status filter"
+                                    title="Switch to student status filter"
+                                    aria-pressed="true"
+                                >
                                     <span class="material-symbols-outlined" aria-hidden="true" title="Team Status">groups</span>
                                 </button>
                                 <span id="status-filter-label">Team Status</span>
@@ -128,10 +151,13 @@
                     </div>
                     <div class="toolbar">
                         <p id="result-count" class="result-count"></p>
-                        <label class="device-name-control">
-                            <input id="device-name-input" type="text" maxlength="40" autocomplete="off" aria-label="Device name" title="Name this device" />
-                        </label>
-                        <time id="current-date-time" class="current-date-time" aria-label="Current local date and time"></time>
+                        <div class="toolbar-center">
+                            <label class="device-name-control">
+                                <input id="device-name-input" type="text" maxlength="40" autocomplete="off" aria-label="Device name" title="Name this device" />
+                            </label>
+                            <span class="dot">·</span>
+                            <time id="current-date-time" class="current-date-time" aria-label="Current local date and time"></time>
+                        </div>
                         <span id="status" class="status"></span>
                     </div>
                     <progress id="loading-progress" class="loading-progress" max="1" value="0" hidden aria-label="Loading event assets"></progress>
@@ -252,11 +278,11 @@
                     <fieldset id="live-pairing-method" class="live-pairing-method" data-mode="qr">
                         <legend>Pairing method</legend>
                         <label title="QR code">
-                            <input type="radio" name="live-pairing-method" value="qr" aria-label="QR code" checked>
+                            <input type="radio" name="live-pairing-method" value="qr" aria-label="QR code" checked />
                             <span class="material-symbols-outlined" aria-hidden="true">qr_code_2</span>
                         </label>
                         <label title="Copy and paste">
-                            <input type="radio" name="live-pairing-method" value="manual" aria-label="Copy and paste">
+                            <input type="radio" name="live-pairing-method" value="manual" aria-label="Copy and paste" />
                             <span class="material-symbols-outlined" aria-hidden="true">content_paste</span>
                         </label>
                     </fieldset>
