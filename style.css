@@ -1390,7 +1390,8 @@ select:focus {
     gap: 8px;
     max-height: 220px;
     margin: 0;
-    padding: 0;
+    box-sizing: border-box;
+    padding: 4px;
     overflow-y: auto;
     list-style: none;
 }
@@ -1446,6 +1447,7 @@ select:focus {
     outline-offset: -3px;
 }
 
+.live-host-peer-actions .action-button.danger:hover,
 .live-host-peer-actions .action-button.danger:focus-visible {
     outline-offset: -3px;
 }
