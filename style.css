@@ -386,6 +386,26 @@ h1 {
     border: 1px solid var(--line);
     border-radius: 18px;
     box-shadow: var(--shadow);
+
+    &::before {
+        content: "<version-tag>";
+        position: absolute;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        top: 0;
+        right: 0;
+        transform: translateY(-100%);
+        background: transparent;
+        border-radius: 18px;
+        z-index: 1;
+        pointer-events: none;
+        user-select: none;
+        color: var(--muted);
+        opacity: 0.2;
+        font-size: 11px;
+        padding: 0 5px;
+    }
 }
 
 .mobile-event-row,
