@@ -148,6 +148,7 @@ const intentionallyClosedLiveChannels = new WeakSet<RTCDataChannel>();
 let pendingHostOfferSession: string | null = null;
 let clientHostSyncState: LivePeerSyncState | null = null;
 let liveClientHostDeviceName: string | null = null;
+let clientHostIdentityAnnounced = false;
 let clientDeviceNameSent = false;
 let clientSyncStateAnnouncement = "";
 let clientAuthenticatedEvent: string | null = null;
@@ -222,6 +223,7 @@ function resetFailedLiveJoin(): void {
     liveRole = null;
     clientHostSyncState = null;
     liveClientHostDeviceName = null;
+    clientHostIdentityAnnounced = false;
     clientDeviceNameSent = false;
     clientSyncStateAnnouncement = "";
     clientAuthenticatedEvent = null;
@@ -415,6 +417,7 @@ function disconnectLiveSync(): void {
     pendingHostOfferSession = null;
     clientHostSyncState = null;
     liveClientHostDeviceName = null;
+    clientHostIdentityAnnounced = false;
     clientDeviceNameSent = false;
     clientSyncStateAnnouncement = "";
     clientAuthenticatedEvent = null;
@@ -2035,6 +2038,7 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
     if (payload.type !== "offer") throw new Error("Paste or scan a host offer.");
     clientHostSyncState = null;
     liveClientHostDeviceName = null;
+    clientHostIdentityAnnounced = false;
     clientSyncStateAnnouncement = "";
     clientDeviceNameSent = false;
     clientAuthenticatedEvent = null;
@@ -2084,6 +2088,7 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
             clientChannel = null;
             clientHostSyncState = null;
             liveClientHostDeviceName = null;
+            clientHostIdentityAnnounced = false;
             clientSyncStateAnnouncement = "";
             clientAuthenticatedEvent = null;
             clientAuthChallenge = null;
@@ -2152,6 +2157,16 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
                     return;
                 }
                 liveClientHostDeviceName = deviceName;
+                const hostDeviceId = clientHostSyncState?.deviceId || liveClientHostDeviceId;
+                if (hostDeviceId) {
+                    const hostDescription = describeLivePeer("Host", hostDeviceId, deviceName);
+                    setLiveSyncStatus(`Connected to ${hostDescription}`, true);
+                    setLiveSyncIndicator(true, `Connected to ${hostDescription}`, 1);
+                    if (!clientHostIdentityAnnounced) {
+                        clientHostIdentityAnnounced = true;
+                        showLiveSyncNotice(`Connected to ${hostDescription}.`, "info", "lan");
+                    }
+                }
                 return;
             }
             if (message.startsWith(liveSyncStatePrefix)) {
@@ -2164,6 +2179,7 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
                     liveClientHostDeviceId = remoteState.deviceId;
                     if (changedHost) {
                         liveClientHostDeviceName = null;
+                        clientHostIdentityAnnounced = false;
                         clientAuthenticatedEvent = null;
                         clientAuthChallenge = null;
                     }
