@@ -135,6 +135,7 @@ const hostKeepAliveStates = new Map<string, HostKeepAliveState>();
 const hostPeerSyncStates = new Map<string, LivePeerSyncState>();
 const hostPeerStateAnnouncements = new Map<string, string>();
 const hostPeerDeviceIds = new Map<string, string>();
+const hostPeerNamesAnnounced = new Set<string>();
 const hostPeerForcedPermissive = new Map<string, boolean>();
 const hostForcedPermissiveAcknowledged = new Set<string>();
 const hostPeerAuthenticatedEvents = new Map<string, string>();
@@ -146,6 +147,7 @@ const hostAcknowledgedSequences = new Map<string, number>();
 const intentionallyClosedLiveChannels = new WeakSet<RTCDataChannel>();
 let pendingHostOfferSession: string | null = null;
 let clientHostSyncState: LivePeerSyncState | null = null;
+let liveClientHostDeviceName: string | null = null;
 let clientDeviceNameSent = false;
 let clientSyncStateAnnouncement = "";
 let clientAuthenticatedEvent: string | null = null;
@@ -219,6 +221,7 @@ function resetFailedLiveJoin(): void {
     if (liveRole !== LiveSyncRole.CLIENT || clientPeer) return;
     liveRole = null;
     clientHostSyncState = null;
+    liveClientHostDeviceName = null;
     clientDeviceNameSent = false;
     clientSyncStateAnnouncement = "";
     clientAuthenticatedEvent = null;
@@ -402,6 +405,7 @@ function disconnectLiveSync(): void {
     hostPeerSyncStates.clear();
     hostPeerStateAnnouncements.clear();
     hostPeerDeviceIds.clear();
+    hostPeerNamesAnnounced.clear();
     hostPeerForcedPermissive.clear();
     hostForcedPermissiveAcknowledged.clear();
     hostPeerAuthenticatedEvents.clear();
@@ -410,6 +414,7 @@ function disconnectLiveSync(): void {
     persistedHostPeers.clear();
     pendingHostOfferSession = null;
     clientHostSyncState = null;
+    liveClientHostDeviceName = null;
     clientDeviceNameSent = false;
     clientSyncStateAnnouncement = "";
     clientAuthenticatedEvent = null;
@@ -819,6 +824,15 @@ function sendClientDeviceName(channel: RTCDataChannel, allowUpdate: boolean = fa
     }
 }
 
+function sendHostDeviceName(session: string, channel: RTCDataChannel): void {
+    if (hostChannels.get(session) !== channel || channel.readyState !== "open") return;
+    try {
+        channel.send(liveDeviceNamePrefix + core.state.deviceName);
+    } catch (nameError) {
+        core.showErrorPopup(nameError instanceof Error ? nameError.message : String(nameError));
+    }
+}
+
 function persistLiveSession(): void {
     localStorage.setItem(liveSessionStorageKey, JSON.stringify({
         v: 1,
@@ -840,7 +854,7 @@ function rememberHostPeer(deviceId: string, deviceName?: string): PersistedHostP
 function describeLivePeer(
     role: "Host" | "Client",
     deviceId: string | null | undefined,
-    deviceName?: string,
+    deviceName?: string | null,
 ): string {
     const identifier = deviceId ? deviceId.slice(-8) : "ID unavailable";
     return `${deviceName?.trim() || role} (${identifier})`;
@@ -1794,6 +1808,7 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
         hostPeerSyncStates.delete(session);
         hostPeerStateAnnouncements.delete(session);
         hostPeerDeviceIds.delete(session);
+        hostPeerNamesAnnounced.delete(session);
         hostPeerForcedPermissive.delete(session);
         hostForcedPermissiveAcknowledged.delete(session);
         hostPeerAuthenticatedEvents.delete(session);
@@ -1853,6 +1868,8 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
             }
             const previousName = persistedHostPeers.get(deviceId)?.deviceName;
             rememberHostPeer(deviceId, deviceName);
+            hostPeerNamesAnnounced.add(session);
+            sendHostDeviceName(session, channel);
             renderLiveHostPeers();
             if (previousName !== deviceName) {
                 showLiveSyncNotice(
@@ -1873,6 +1890,7 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
                     hostPeerAuthenticatedEvents.delete(session);
                     hostAuthChallenges.delete(session);
                     hostForcedPermissiveAcknowledged.delete(session);
+                    hostPeerNamesAnnounced.delete(session);
                 }
                 hostPeerSyncStates.set(session, remoteState);
                 hostPeerDeviceIds.set(session, remoteState.deviceId);
@@ -1938,6 +1956,7 @@ async function createLiveHostOffer(): Promise<void> {
         hostPeers.delete(previousSession);
         hostPeerSyncStates.delete(previousSession);
         hostPeerStateAnnouncements.delete(previousSession);
+        hostPeerNamesAnnounced.delete(previousSession);
         clearHostKeepAliveState(previousSession);
         previousChannel?.close();
         previousPeer?.close();
@@ -2015,6 +2034,7 @@ async function createLiveHostOffer(): Promise<void> {
 async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> {
     if (payload.type !== "offer") throw new Error("Paste or scan a host offer.");
     clientHostSyncState = null;
+    liveClientHostDeviceName = null;
     clientSyncStateAnnouncement = "";
     clientDeviceNameSent = false;
     clientAuthenticatedEvent = null;
@@ -2060,8 +2080,10 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
         channel.addEventListener("close", () => {
             if (clientChannel !== channel) return;
             const disconnectedHostId = clientHostSyncState?.deviceId || liveClientHostDeviceId;
+            const disconnectedHostName = liveClientHostDeviceName;
             clientChannel = null;
             clientHostSyncState = null;
+            liveClientHostDeviceName = null;
             clientSyncStateAnnouncement = "";
             clientAuthenticatedEvent = null;
             clientAuthChallenge = null;
@@ -2074,7 +2096,7 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
             stopLiveKeepAlive();
             if (channelWasConnected && !intentionallyClosedLiveChannels.has(channel)) {
                 showLiveSyncNotice(
-                    `Disconnected from ${describeLivePeer("Host", disconnectedHostId)}.`,
+                    `Disconnected from ${describeLivePeer("Host", disconnectedHostId, disconnectedHostName)}.`,
                     "warning",
                     "link_off",
                 );
@@ -2111,7 +2133,7 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
                 setLiveSyncStatus("Host moved this device to permissive sync");
                 if (shouldNotify) {
                     showLiveSyncNotice(
-                        `${describeLivePeer("Host", liveClientHostDeviceId)} moved this device to permissive sync. Re-enter confidential access to restore full sync.`,
+                        `${describeLivePeer("Host", liveClientHostDeviceId, liveClientHostDeviceName)} moved this device to permissive sync. Re-enter confidential access to restore full sync.`,
                         "warning",
                         "lock",
                     );
@@ -2123,6 +2145,15 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
                 return;
             }
             if (message.startsWith(liveKeepAlivePrefix)) return;
+            if (message.startsWith(liveDeviceNamePrefix)) {
+                const deviceName = message.slice(liveDeviceNamePrefix.length).trim();
+                if (!deviceName || deviceName.length > 40) {
+                    core.showErrorPopup("The live-sync host sent an invalid device name.");
+                    return;
+                }
+                liveClientHostDeviceName = deviceName;
+                return;
+            }
             if (message.startsWith(liveSyncStatePrefix)) {
                 try {
                     const remoteState = parseLivePeerSyncState(message);
@@ -2132,6 +2163,7 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
                     clientHostSyncState = remoteState;
                     liveClientHostDeviceId = remoteState.deviceId;
                     if (changedHost) {
+                        liveClientHostDeviceName = null;
                         clientAuthenticatedEvent = null;
                         clientAuthChallenge = null;
                     }
@@ -2593,8 +2625,18 @@ core.copyLiveClientAnswerButton.addEventListener("click", () => {
 core.deviceNameInput.addEventListener("change", () => {
     if (!core.setDeviceName(core.deviceNameInput.value)) return;
     const channel = clientChannel;
-    if (liveRole !== LiveSyncRole.CLIENT || !clientDeviceNameSent || channel?.readyState !== "open") return;
-    sendClientDeviceName(channel, true);
+    if (liveRole === LiveSyncRole.CLIENT) {
+        if (clientDeviceNameSent && channel?.readyState === "open") {
+            sendClientDeviceName(channel, true);
+        }
+        return;
+    }
+    if (liveRole === LiveSyncRole.HOST) {
+        hostPeerNamesAnnounced.forEach((session) => {
+            const hostChannel = hostChannels.get(session);
+            if (hostChannel) sendHostDeviceName(session, hostChannel);
+        });
+    }
 });
 core.disconnectWebRTCButton.addEventListener("click", disconnectLiveSync);
 core.liveSyncIndicator.addEventListener("click", () => {
@@ -2602,7 +2644,14 @@ core.liveSyncIndicator.addEventListener("click", () => {
         renderLiveHostPeers();
         if (!core.liveHostPeerDialog.open) core.liveHostPeerDialog.showModal();
     } else if (liveRole === LiveSyncRole.CLIENT) {
-        showLiveSyncNotice("This device is connected to its live-sync host.", "info", "lan");
+        const hostDeviceId = clientHostSyncState?.deviceId || liveClientHostDeviceId;
+        showLiveSyncNotice(
+            hostDeviceId
+                ? `Connected to ${describeLivePeer("Host", hostDeviceId, liveClientHostDeviceName)}.`
+                : "This device is connected to its live-sync host.",
+            "info",
+            "lan",
+        );
     }
 });
 core.closeLiveHostPeersButton.addEventListener("click", () => core.liveHostPeerDialog.close());
