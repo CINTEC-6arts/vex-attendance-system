@@ -104,6 +104,26 @@ export const child = <T extends Element>(parent: Element, selector: string): T =
     return element;
 };
 
+function getDevicePlatform(): string {
+    const platform = navigator.platform || "";
+    const userAgent = navigator.userAgent || "";
+    if (/win/i.test(platform)) return "Windows";
+    if (/mac|iphone|ipad|ipod/i.test(platform) || /macintosh|iphone|ipad|ipod/i.test(userAgent)) {
+        return "Apple";
+    }
+    if (/android/i.test(userAgent)) return "Android";
+    if (/linux/i.test(platform) || /linux/i.test(userAgent)) return "Linux";
+    return "Device";
+}
+
+function createDefaultDeviceName(deviceId: string): string {
+    return `${getDevicePlatform()}-${deviceId.slice(-6)}`;
+}
+
+const deviceId = localStorage.getItem("attendance-device-id") || crypto.randomUUID();
+const deviceName = localStorage.getItem("attendance-device-name")?.trim().slice(0, 40)
+    || createDefaultDeviceName(deviceId);
+
 export const state = {
     records: [] as RecordEntry[],
     teams: [] as InspectionTeam[],
@@ -123,12 +143,12 @@ export const state = {
     teamNotes: JSON.parse(localStorage.getItem("team-notes") || "{}") as Record<string, NoteEntry>,
     studentNotes: JSON.parse(localStorage.getItem("student-notes") || "{}") as Record<string, NoteEntry>,
     removedStudents: JSON.parse(localStorage.getItem("removed-students") || "{}") as Record<string, boolean>,
-    deviceId: localStorage.getItem("attendance-device-id") || crypto.randomUUID(),
-    deviceName: localStorage.getItem("attendance-device-name")?.trim().slice(0, 40) || "My Device",
+    deviceId,
+    deviceName,
 };
 localStorage.setItem("attendance-device-id", state.deviceId);
 export function setDeviceName(value: string): boolean {
-    const name = value.trim().slice(0, 40) || "My Device";
+    const name = value.trim().slice(0, 40) || createDefaultDeviceName(state.deviceId);
     if (name === state.deviceName) {
         deviceNameInput.value = name;
         return false;
