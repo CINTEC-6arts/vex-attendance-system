@@ -4,7 +4,7 @@
     "type": "module",
     "scripts": {
         "build": "bun run _clean-dist && bun run _pack-data --production && bun build index.html src/argon2Worker.ts --outdir=dist --sourcemap=external --minify",
-        "watch": "bun run _clean-dist && bun run _pack-data && bun build index.html src/argon2Worker.ts --outdir=dist --sourcemap=external --minify --watch",
+        "watch": "bun run _clean-dist && bun run _pack-data && bun build index.html src/argon2Worker.ts --outdir=dist --sourcemap=external --minify --entry-naming=\"[name].[ext]\" --chunk-naming=\"[name].[ext]\" --asset-naming=\"[name].[ext]\" --watch",
         "_clean-dist": "bun scripts/clean-dist.ts",
         "_pack-data": "bun scripts/pack-data.ts",
         "typecheck": "tsc --noEmit"
