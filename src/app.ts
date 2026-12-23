@@ -161,7 +161,9 @@ export const scheduleLayoutRecalculation = (): void => {
 };
 window.addEventListener("resize", scheduleLayoutRecalculation, { passive: true });
 
-
+window.addEventListener('beforeunload', event => {
+    event.preventDefault();
+});
 
 function display(value: string) {
     return value || "-";
