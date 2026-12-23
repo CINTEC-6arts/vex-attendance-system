@@ -12,16 +12,16 @@
     "devDependencies": {
         "@types/archiver": "^8.0.0",
         "@types/bun": "latest",
-        "@types/node": "^26.6.6",
+        "@types/node": "^26.6.12",
         "@types/qrcode": "^1.5.6",
         "archiver": "^8.0.0",
         "inherits": "^2.0.4",
-        "minimatch": "^11.0.9",
+        "minimatch": "^11.0.22",
         "typescript": "latest"
     },
     "dependencies": {
-        "fflate": "^0.8.3",
-        "hash-wasm": "^4.12.0",
+        "fflate": "^0.8.4",
+        "hash-wasm": "^4.13.0",
         "jsqr": "^1.4.0",
         "qrcode": "^1.5.4"
     }
