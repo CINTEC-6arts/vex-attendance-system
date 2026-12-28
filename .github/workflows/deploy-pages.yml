@@ -35,7 +35,7 @@ jobs:
                     echo "Data submodule reference is already up to date."
                     exit 0
                   fi
-                  git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "chore: update data submodule reference"
+                  git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "chore: update data submodule reference [skip ci]"
                   git push origin "HEAD:${GITHUB_REF}"
             - name: Set up Bun
               uses: oven-sh/setup-bun@v2
