@@ -87,6 +87,10 @@ heartbeat or response for 60 seconds, it probes that guest and retries once
 after 15 seconds. If neither probe receives a response within its 15-second
 window, the host closes only that guest's connection.
 
+The host's device count includes only guests with a heartbeat within the last
+60 seconds, and the host shares that count with connected guests. The count
+updates when a guest responds or becomes unresponsive.
+
 An active local network route is required for WebRTC traffic. If the network
 disappears, browser state remains in `localStorage`, data channels disconnect,
 and QR Snapshot Sync remains available. A peer can be paired again with a fresh

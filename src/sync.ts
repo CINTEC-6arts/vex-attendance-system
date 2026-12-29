@@ -21,6 +21,7 @@ import {
     type LiveSignalDescription,
 } from "../lib/liveSignal";
 import { getLiveSyncDataTier, type LivePeerSyncState } from "../lib/liveSyncState";
+import { countRecentLiveSyncHeartbeats } from "../lib/liveSyncPresence";
 
 let syncStream: MediaStream | null = null;
 let syncCameraRequestId = 0;
@@ -123,7 +124,8 @@ const liveKeepAliveTimeoutMs = 60_000;
 const liveKeepAliveCheckIntervalMs = 5_000;
 const liveKeepAliveProbeTimeoutMs = 15_000;
 type HostKeepAliveState = {
-    lastReceivedAt: number;
+    connectedAt: number;
+    lastReceivedAt: number | null;
     probeAttempts: number;
     probeTimer: number | null;
 };
@@ -132,6 +134,8 @@ let clientChannel: RTCDataChannel | null = null;
 const hostPeers = new Map<string, RTCPeerConnection>();
 const hostChannels = new Map<string, RTCDataChannel>();
 const hostKeepAliveStates = new Map<string, HostKeepAliveState>();
+let lastBroadcastLiveDeviceCount: number | null = null;
+let lastResponsiveHostSessions = new Set<string>();
 const hostPeerSyncStates = new Map<string, LivePeerSyncState>();
 const hostPeerStateAnnouncements = new Map<string, string>();
 const hostPeerDeviceIds = new Map<string, string>();
@@ -148,6 +152,7 @@ const intentionallyClosedLiveChannels = new WeakSet<RTCDataChannel>();
 let pendingHostOfferSession: string | null = null;
 let clientHostSyncState: LivePeerSyncState | null = null;
 let liveClientHostDeviceName: string | null = null;
+let liveClientDeviceCount = 0;
 let clientHostIdentityAnnounced = false;
 let clientDeviceNameSent = false;
 let clientSyncStateAnnouncement = "";
@@ -396,6 +401,9 @@ function disconnectLiveSync(): void {
         if (state.probeTimer !== null) window.clearTimeout(state.probeTimer);
     });
     hostKeepAliveStates.clear();
+    lastBroadcastLiveDeviceCount = null;
+    lastResponsiveHostSessions.clear();
+    liveClientDeviceCount = 0;
     if (clientChannel) closeLiveChannelIntentionally(clientChannel);
     hostChannels.forEach(closeLiveChannelIntentionally);
     clientPeer?.close();
@@ -1122,6 +1130,11 @@ function renderLiveHostPeers(): void {
             .find(([, activeDeviceId]) => activeDeviceId === deviceId)?.[0];
         const channel = session ? hostChannels.get(session) : null;
         const connected = channel?.readyState === "open";
+        const keepAlive = session ? hostKeepAliveStates.get(session) : null;
+        const responsive = connected
+            && keepAlive?.lastReceivedAt !== null
+            && keepAlive?.lastReceivedAt !== undefined
+            && Date.now() - keepAlive.lastReceivedAt < liveKeepAliveTimeoutMs;
         const syncState = session ? hostPeerSyncStates.get(session) : null;
         const row = document.createElement("li");
         row.className = "live-host-peer-row";
@@ -1134,7 +1147,12 @@ function renderLiveHostPeers(): void {
         const access = peer.forcedPermissive
             ? "Permissive until password is re-entered"
             : syncState?.accessLevel || "Waiting for event access";
-        state.textContent = `${connected ? "Connected" : "Needs to re-pair"} · ${access}`;
+        const connectionStatus = responsive
+            ? "Connected"
+            : connected
+                ? keepAlive?.lastReceivedAt === null ? "Waiting for heartbeat" : "No recent heartbeat"
+                : "Needs to re-pair";
+        state.textContent = `${connectionStatus} · ${access}`;
         info.append(label, state);
 
         const actions = document.createElement("div");
@@ -1205,15 +1223,47 @@ function downgradeLiveHostPeer(session: string): void {
     renderLiveHostPeers();
 }
 
-function broadcastLiveDeviceCount(): void {
+function getHeartbeatConnectedClientCount(now: number = Date.now()): number {
+    const heartbeats = [...hostKeepAliveStates.entries()]
+        .filter(([session]) => hostChannels.get(session)?.readyState === "open")
+        .map(([, state]) => state.lastReceivedAt);
+    return countRecentLiveSyncHeartbeats(heartbeats, now, liveKeepAliveTimeoutMs);
+}
+
+function broadcastLiveDeviceCount(force: boolean = false): void {
     if (liveRole !== LiveSyncRole.HOST) return;
-    const connectedClientCount = getOpenHostChannelCount();
-    if (!connectedClientCount) {
-        setLiveSyncIndicator(false, "Live sync inactive");
-        return;
+    const now = Date.now();
+    const connectedClientCount = getHeartbeatConnectedClientCount(now);
+    const openHeartbeatStates = [...hostKeepAliveStates.entries()]
+        .filter(([session]) => hostChannels.get(session)?.readyState === "open");
+    const responsiveSessions = new Set(openHeartbeatStates
+        .filter(([, state]) => countRecentLiveSyncHeartbeats(
+            [state.lastReceivedAt],
+            now,
+            liveKeepAliveTimeoutMs,
+        ) === 1)
+        .map(([session]) => session));
+    const presenceChanged = responsiveSessions.size !== lastResponsiveHostSessions.size
+        || [...responsiveSessions].some((session) => !lastResponsiveHostSessions.has(session));
+    if (presenceChanged) {
+        lastResponsiveHostSessions = responsiveSessions;
+        renderLiveHostPeers();
     }
     const count = connectedClientCount + 1;
-    setLiveSyncIndicator(true, `${count} devices connected`, count);
+    if (!connectedClientCount) {
+        setLiveSyncStatus("Live sync disconnected");
+        setLiveSyncIndicator(false, "Live sync inactive");
+    } else {
+        const status = `Live host: ${connectedClientCount} client${connectedClientCount === 1 ? "" : "s"} connected`;
+        setLiveSyncStatus(status, true);
+        setLiveSyncIndicator(
+            true,
+            `${count} device${count === 1 ? "" : "s"} connected`,
+            count,
+        );
+    }
+    if (!force && lastBroadcastLiveDeviceCount === count) return;
+    lastBroadcastLiveDeviceCount = count;
     hostChannels.forEach((channel) => {
         if (channel.readyState === "open") channel.send(liveDeviceCountPrefix + count);
     });
@@ -1233,6 +1283,7 @@ function recordHostKeepAlive(session: string): void {
     state.probeAttempts = 0;
     if (state.probeTimer !== null) window.clearTimeout(state.probeTimer);
     state.probeTimer = null;
+    broadcastLiveDeviceCount();
 }
 
 function sendHostKeepAliveProbe(session: string, state: HostKeepAliveState): void {
@@ -1265,9 +1316,11 @@ function startLiveKeepAlive(): void {
         liveHostKeepAliveTimer = window.setInterval(() => {
             const now = Date.now();
             hostKeepAliveStates.forEach((state, session) => {
-                if (state.probeTimer !== null || now - state.lastReceivedAt < liveKeepAliveTimeoutMs) return;
+                const lastActivityAt = state.lastReceivedAt ?? state.connectedAt;
+                if (state.probeTimer !== null || now - lastActivityAt < liveKeepAliveTimeoutMs) return;
                 sendHostKeepAliveProbe(session, state);
             });
+            broadcastLiveDeviceCount();
         }, liveKeepAliveCheckIntervalMs);
     } else {
         if (liveClientHeartbeatTimer !== null) return;
@@ -1308,23 +1361,20 @@ function getLivePeerRole(peer: RTCPeerConnection): void {
         if (peer.connectionState === "connected") {
             const message = liveRole === LiveSyncRole.HOST ? "Live host connected" : "Connected to live host";
             setLiveSyncStatus(message, true);
-            setLiveSyncIndicator(
-                true,
-                message,
-                liveRole === LiveSyncRole.HOST ? getOpenHostChannelCount() + 1 : 1,
-            );
+            if (liveRole === LiveSyncRole.HOST) {
+                broadcastLiveDeviceCount(true);
+            } else {
+                const count = liveClientDeviceCount || 1;
+                setLiveSyncIndicator(true, `${count} device${count === 1 ? "" : "s"} connected`, count);
+            }
             showLiveSyncNotice(message);
             startLiveKeepAlive();
         } else if (peer.connectionState === "disconnected"
             || peer.connectionState === "failed"
             || peer.connectionState === "closed") {
-            const connectedClientCount = getOpenHostChannelCount();
-            if (liveRole === LiveSyncRole.HOST && connectedClientCount) {
-                setLiveSyncStatus(
-                    `Live host: ${connectedClientCount} device${connectedClientCount === 1 ? "" : "s"} connected`,
-                    true,
-                );
-                setLiveSyncIndicator(true, "Live host has connected devices", connectedClientCount + 1);
+            if (liveRole === LiveSyncRole.HOST) {
+                broadcastLiveDeviceCount(true);
+                if (!getOpenHostChannelCount()) stopLiveKeepAlive();
             } else {
                 setLiveSyncStatus("Live sync disconnected");
                 setLiveSyncIndicator(false, "Live sync inactive");
@@ -1784,16 +1834,17 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
         hostSendSequences.set(session, 0);
         hostReceiveSequences.set(session, 0);
         hostAcknowledgedSequences.set(session, 0);
+        const connectedAt = Date.now();
         hostKeepAliveStates.set(session, {
-            lastReceivedAt: Date.now(),
+            connectedAt,
+            lastReceivedAt: null,
             probeAttempts: 0,
             probeTimer: null,
         });
         const connectedClientCount = getOpenHostChannelCount();
         const message = `Live host: ${connectedClientCount} device${connectedClientCount === 1 ? "" : "s"} connected`;
         setLiveSyncStatus(message, true);
-        setLiveSyncIndicator(true, message, connectedClientCount + 1);
-        broadcastLiveDeviceCount();
+        broadcastLiveDeviceCount(true);
         hostInitialSnapshotPending.add(session);
         startLiveKeepAlive();
         void broadcastLiveSnapshot().catch((syncError) => {
@@ -1822,13 +1873,9 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
         hostAcknowledgedSequences.delete(session);
         if (pendingHostOfferSession === session) pendingHostOfferSession = null;
         clearHostKeepAliveState(session);
-        broadcastLiveDeviceCount();
-        const connectedClientCount = getOpenHostChannelCount();
-        setLiveSyncStatus(connectedClientCount
-            ? `Live host: ${connectedClientCount} device${connectedClientCount === 1 ? "" : "s"} connected`
-            : "Live sync disconnected");
+        broadcastLiveDeviceCount(true);
         renderLiveHostPeers();
-        if (!connectedClientCount) stopLiveKeepAlive();
+        if (!getOpenHostChannelCount()) stopLiveKeepAlive();
         if (channelWasConnected && !intentionallyClosedLiveChannels.has(channel)) {
             showLiveSyncNotice(
                 `${describeLivePeer("Client", deviceId, deviceName)} disconnected from live sync.`,
@@ -1965,6 +2012,8 @@ async function createLiveHostOffer(): Promise<void> {
         previousPeer?.close();
     }
     liveRole = LiveSyncRole.HOST;
+    lastBroadcastLiveDeviceCount = null;
+    lastResponsiveHostSessions.clear();
     liveClientHostDeviceId = null;
     persistLiveSession();
     setLiveSyncIndicator(false, "Live sync disconnected");
@@ -2048,6 +2097,7 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
     clientAcknowledgedSequence = 0;
     liveRole = LiveSyncRole.CLIENT;
     liveClientHostDeviceId = null;
+    liveClientDeviceCount = 0;
     persistLiveSession();
     core.liveClientOfferText.value = "";
     core.liveClientAnswerText.value = "";
@@ -2074,7 +2124,9 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
             if (clientChannel !== channel) return;
             channelWasConnected = true;
             setLiveSyncStatus("Connected to live host", true);
-            setLiveSyncIndicator(true, "Connected to live host", 1);
+            liveClientDeviceCount = 2;
+            setLiveSyncIndicator(true, "2 devices connected", liveClientDeviceCount);
+            channel.send(liveHeartbeatMessage);
             liveInitialSnapshotPending = true;
             startLiveKeepAlive();
             void broadcastLiveSnapshot().catch((syncError) => {
@@ -2096,6 +2148,7 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
             clientReceiveSequence = 0;
             clientAcknowledgedSequence = 0;
             liveInitialSnapshotPending = false;
+            liveClientDeviceCount = 0;
             setLiveSyncStatus("Live sync disconnected");
             setLiveSyncIndicator(false, "Live sync inactive");
             stopLiveKeepAlive();
@@ -2161,7 +2214,11 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
                 if (hostDeviceId) {
                     const hostDescription = describeLivePeer("Host", hostDeviceId, deviceName);
                     setLiveSyncStatus(`Connected to ${hostDescription}`, true);
-                    setLiveSyncIndicator(true, `Connected to ${hostDescription}`, 1);
+                    setLiveSyncIndicator(
+                        true,
+                        `${liveClientDeviceCount} device${liveClientDeviceCount === 1 ? "" : "s"} connected`,
+                        liveClientDeviceCount,
+                    );
                     if (!clientHostIdentityAnnounced) {
                         clientHostIdentityAnnounced = true;
                         showLiveSyncNotice(`Connected to ${hostDescription}.`, "info", "lan");
@@ -2194,8 +2251,13 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
             }
             if (message.startsWith(liveDeviceCountPrefix)) {
                 const count = Number.parseInt(message.slice(liveDeviceCountPrefix.length), 10);
-                if (Number.isFinite(count)) {
-                    setLiveSyncIndicator(true, `${count} devices connected`, count);
+                if (Number.isSafeInteger(count) && count >= 1) {
+                    liveClientDeviceCount = count;
+                    setLiveSyncIndicator(
+                        true,
+                        `${count} device${count === 1 ? "" : "s"} connected`,
+                        count,
+                    );
                 }
                 return;
             }
@@ -2771,14 +2833,7 @@ async function openLiveSync(): Promise<void> {
     }
     updateLivePairingPresentation();
     if (liveRole === LiveSyncRole.HOST) {
-        const connectedClientCount = getOpenHostChannelCount();
-        setLiveSyncIndicator(
-            connectedClientCount > 0,
-            connectedClientCount
-                ? `Live host: ${connectedClientCount} client${connectedClientCount === 1 ? "" : "s"} connected`
-                : "Live sync disconnected",
-            connectedClientCount ? connectedClientCount + 1 : 0,
-        );
+        broadcastLiveDeviceCount(true);
     }
     liveScanRunner = null;
     const scan = async (): Promise<void> => {
