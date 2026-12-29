@@ -6,6 +6,7 @@ import {
     ARGON2_PARALLELISM,
 } from "../lib/argon";
 import { deriveLiveSyncProofKey } from "../lib/liveSyncAuth";
+import { deriveDeferredLiveSyncKey } from "../lib/liveSyncDeferred";
 import type { AccessTier, PackedEventArchive, PackedEventData } from "../lib/types";
 
 export type PackedEventFiles = Map<string, Blob>;
@@ -203,6 +204,7 @@ export async function loadPackedEvent(
     tier: AccessTier;
     files: PackedEventFiles;
     liveSyncProofKey: CryptoKey | null;
+    liveSyncDeferredKey: CryptoKey | null;
     requiresLiveSyncProof: boolean;
 }> {
     const allCandidates: Array<[AccessTier, PackedEventArchive]> = [
@@ -262,9 +264,13 @@ export async function loadPackedEvent(
     const liveSyncProofKey = requiresLiveSyncProof && selected.keyBytes
         ? await deriveLiveSyncProofKey(selected.keyBytes, event.dirName)
         : null;
+    const liveSyncDeferredKey = selected.tier === "confidential" && selected.keyBytes
+        ? await deriveDeferredLiveSyncKey(selected.keyBytes, event.dirName)
+        : null;
     return {
         tier: selected.tier,
         liveSyncProofKey,
+        liveSyncDeferredKey,
         requiresLiveSyncProof,
         files: new Map([...files].map(([fileName, bytes]) => {
             const mimeType = fileName.endsWith(".csv")

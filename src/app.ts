@@ -283,6 +283,18 @@ function broadcastLiveSyncState(): void {
     });
 }
 
+async function reconcileDeferredLiveSync(eventId: string): Promise<void> {
+    try {
+        await core.reconcileDeferredLiveSyncCallback(eventId);
+    } catch (syncError) {
+        core.showErrorPopup(
+            `Deferred confidential updates could not be reconciled: ${
+                syncError instanceof Error ? syncError.message : String(syncError)
+            }`,
+        );
+    }
+}
+
 function updateAccessControls(): void {
     const confidential = core.state.accessLevel === "confidential";
     const event = packedEvents.get(core.state.eventId);
@@ -351,7 +363,7 @@ async function loadEventData(requiredTier?: core.AccessLevel) {
         core.submitPasswordButton.disabled = false;
         core.passwordProgress.hidden = true;
     }
-    const { files, tier, liveSyncProofKey, requiresLiveSyncProof } = loaded;
+    const { files, tier, liveSyncProofKey, liveSyncDeferredKey, requiresLiveSyncProof } = loaded;
     core.loadingProgress.value = 1;
     if (tier === "permissive") {
         const inspectionCsv = files.get("inspection.csv");
@@ -362,6 +374,7 @@ async function loadEventData(requiredTier?: core.AccessLevel) {
         core.state.accessLevel = tier;
         core.state.liveSyncProofKey = liveSyncProofKey;
         core.state.liveSyncProofRequired = requiresLiveSyncProof;
+        core.state.liveSyncDeferredKey = liveSyncDeferredKey;
         updateAccessControls();
         core.loadingProgress.hidden = true;
         return;
@@ -398,6 +411,7 @@ async function loadEventData(requiredTier?: core.AccessLevel) {
     core.state.accessLevel = tier;
     core.state.liveSyncProofKey = liveSyncProofKey;
     core.state.liveSyncProofRequired = requiresLiveSyncProof;
+    core.state.liveSyncDeferredKey = liveSyncDeferredKey;
     updateAccessControls();
 }
 
@@ -1084,6 +1098,7 @@ export async function switchEvent(eventId: string) {
     core.state.accessLevel = null;
     core.state.liveSyncProofKey = null;
     core.state.liveSyncProofRequired = false;
+    core.state.liveSyncDeferredKey = null;
     core.state.records = [];
     core.state.teams = [];
     updateAccessControls();
@@ -1105,6 +1120,7 @@ export async function switchEvent(eventId: string) {
     core.statusElement.textContent = "Loading event records...";
     try {
         await loadEventData();
+        if (core.state.accessLevel === "confidential") await reconcileDeferredLiveSync(eventId);
         broadcastLiveSyncState();
         populateTeams();
         core.statusElement.textContent = core.state.accessLevel === "permissive"
@@ -1115,6 +1131,7 @@ export async function switchEvent(eventId: string) {
         core.state.accessLevel = null;
         core.state.liveSyncProofKey = null;
         core.state.liveSyncProofRequired = false;
+        core.state.liveSyncDeferredKey = null;
         core.state.records = [];
         core.state.teams = [];
         updateAccessControls();
@@ -1156,6 +1173,7 @@ function downgradeToPermissive(remote: boolean = false): void {
     core.state.accessLevel = "permissive";
     core.state.liveSyncProofKey = null;
     core.state.liveSyncProofRequired = false;
+    core.state.liveSyncDeferredKey = null;
     confidentialRetryUsed = false;
     updateAccessControls();
     populateTeams();
@@ -1189,6 +1207,7 @@ export async function retryConfidentialAccess(): Promise<void> {
     updateAccessControls();
     try {
         await loadEventData("confidential");
+        await reconcileDeferredLiveSync(core.state.eventId);
         confidentialRetryUsed = true;
         remoteDowngradeRequiresReauth = false;
         updateAccessControls();
@@ -1201,6 +1220,7 @@ export async function retryConfidentialAccess(): Promise<void> {
         core.state.accessLevel = "permissive";
         core.state.records = [];
         core.state.teams = inspectionTeams;
+        core.state.liveSyncDeferredKey = null;
         updateAccessControls();
         broadcastLiveSyncState();
         populateTeams();

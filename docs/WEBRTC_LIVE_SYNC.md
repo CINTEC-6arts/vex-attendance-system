@@ -80,6 +80,19 @@ The host receives guest snapshots and broadcasts its local snapshot to open
 peer channels. Incoming live snapshots continue through the existing conflict
 review flow.
 
+When a confidential guest is connected to a permissive host, the guest also
+sends an AES-GCM-encrypted full snapshot. The host stores only the ciphertext
+in IndexedDB and does not expose its confidential contents while permissive.
+The guest retains its encrypted outbox copy until the host acknowledges durable
+storage; it retries pending entries on reconnect and heartbeat.
+
+After the host unlocks confidential access again, it decrypts queued snapshots
+and applies them through the normal revision-aware merge before removing them
+from its inbox. The live-sync dialog shows queued-update counts on both sides.
+This requires an encrypted confidential archive; if no confidential encryption
+key is available, the client reports that it cannot safely queue changes.
+Storage is capped at 256 snapshots per event and direction.
+
 ## Keep-alive and offline behaviour
 
 Each guest sends a small heartbeat every 30 seconds. If the host receives no

@@ -130,6 +130,7 @@ export const state = {
     accessLevel: null as AccessLevel | null,
     liveSyncProofKey: null as CryptoKey | null,
     liveSyncProofRequired: false,
+    liveSyncDeferredKey: null as CryptoKey | null,
     eventId: "",
     query: "",
     teamCode: "",
@@ -228,6 +229,7 @@ export const liveSyncScanCanvas = document.createElement("canvas");
 export const liveSyncScanContext = liveSyncScanCanvas.getContext("2d", { willReadFrequently: true });
 export const syncMessage = query<HTMLElement>("#sync-message");
 export const liveSyncMessage = query<HTMLElement>("#live-sync-message");
+export const liveDeferredSyncStatus = query<HTMLElement>("#live-deferred-sync-status");
 export const hostWebRTCButton = query<HTMLButtonElement>("#host-webrtc");
 export const joinWebRTCButton = query<HTMLButtonElement>("#join-webrtc");
 export const disconnectWebRTCButton = query<HTMLButtonElement>("#disconnect-webrtc");
@@ -318,11 +320,17 @@ export const setEvents = (value: EventDefinition[]): void => {
 };
 export let renderPreservingScrollCallback: () => void = () => { };
 export let broadcastLiveSnapshotCallback: () => Promise<void> = async () => { };
+export let reconcileDeferredLiveSyncCallback: (eventId: string) => Promise<void> = async () => { };
 export const setRenderPreservingScrollCallback = (callback: () => void): void => {
     renderPreservingScrollCallback = callback;
 };
 export const setBroadcastLiveSnapshotCallback = (callback: () => Promise<void>): void => {
     broadcastLiveSnapshotCallback = callback;
+};
+export const setReconcileDeferredLiveSyncCallback = (
+    callback: (eventId: string) => Promise<void>,
+): void => {
+    reconcileDeferredLiveSyncCallback = callback;
 };
 export function showErrorPopup(message: string): void {
     errorDialogMessage.textContent = message;

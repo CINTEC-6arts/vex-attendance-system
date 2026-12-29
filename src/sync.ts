@@ -22,6 +22,17 @@ import {
 } from "../lib/liveSignal";
 import { getLiveSyncDataTier, type LivePeerSyncState } from "../lib/liveSyncState";
 import { countRecentLiveSyncHeartbeats } from "../lib/liveSyncPresence";
+import {
+    countDeferredLiveSyncSnapshots,
+    createDeferredLiveSyncEnvelopeId,
+    decryptDeferredLiveSyncSnapshot,
+    encryptDeferredLiveSyncSnapshot,
+    isDeferredLiveSyncEnvelope,
+    listDeferredLiveSyncSnapshots,
+    saveDeferredLiveSyncSnapshot,
+    deleteDeferredLiveSyncSnapshot,
+    type DeferredLiveSyncEnvelope,
+} from "../lib/liveSyncDeferred";
 
 let syncStream: MediaStream | null = null;
 let syncCameraRequestId = 0;
@@ -156,6 +167,9 @@ let liveClientDeviceCount = 0;
 let clientHostIdentityAnnounced = false;
 let clientDeviceNameSent = false;
 let clientSyncStateAnnouncement = "";
+let clientSyncQueue: Promise<void> = Promise.resolve();
+let deferredClientHostCounts = new Map<string, number>();
+const deferredKeyWarningEvents = new Set<string>();
 let clientAuthenticatedEvent: string | null = null;
 let clientAuthChallenge: { eventId: string; sessionId: string; challenge: string } | null = null;
 let liveSnapshotReceiveQueue: Promise<void> = Promise.resolve();
@@ -227,6 +241,7 @@ function resetFailedLiveJoin(): void {
     if (liveRole !== LiveSyncRole.CLIENT || clientPeer) return;
     liveRole = null;
     clientHostSyncState = null;
+    setDeferredSyncStatus("");
     liveClientHostDeviceName = null;
     clientHostIdentityAnnounced = false;
     clientDeviceNameSent = false;
@@ -437,6 +452,7 @@ function disconnectLiveSync(): void {
     liveRole = null;
     liveInitialSnapshotPending = false;
     guestAwaitingConflictResolution = false;
+    setDeferredSyncStatus("");
     setLiveSyncIndicator(false, "Live sync inactive");
     setLiveSyncStatus("Live sync is disconnected");
     core.liveSyncCanvas.hidden = true;
@@ -645,6 +661,9 @@ const liveResyncRequestMessage = `${liveKeepAlivePrefix}resync`;
 const liveAckPrefix = `${liveKeepAlivePrefix}ack:`;
 const legacyLivePingMessage = `${liveKeepAlivePrefix}ping`;
 const liveDeviceCountPrefix = "vex-devices:";
+const liveDeferredSnapshotPrefix = "vex-deferred:";
+const liveDeferredAckPrefix = "vex-deferred-ack:";
+const liveDeferredStatusPrefix = "vex-deferred-status:";
 
 function setLiveSyncStatus(message: string, connected: boolean = false): void {
     core.liveSyncStatus.textContent = message;
@@ -816,6 +835,50 @@ function setLiveSyncIndicator(active: boolean, detail: string, deviceCount: numb
     core.liveSyncDeviceCount.textContent = String(deviceCount);
 }
 
+function setDeferredSyncStatus(message: string): void {
+    core.liveDeferredSyncStatus.textContent = message;
+    core.liveDeferredSyncStatus.hidden = !message;
+}
+
+async function refreshDeferredSyncStatus(eventId: string = core.state.eventId): Promise<void> {
+    if (!eventId) {
+        setDeferredSyncStatus("");
+        return;
+    }
+    if (liveRole === LiveSyncRole.HOST) {
+        const count = await countDeferredLiveSyncSnapshots("inbox", eventId);
+        setDeferredSyncStatus(count
+            ? `${count} encrypted confidential update${count === 1 ? "" : "s"} waiting to be reconciled.`
+            : "");
+        return;
+    }
+    if (liveRole === LiveSyncRole.CLIENT) {
+        const outboxCount = await countDeferredLiveSyncSnapshots("outbox", eventId);
+        if (outboxCount) {
+            setDeferredSyncStatus(
+                `${outboxCount} encrypted confidential update${outboxCount === 1 ? "" : "s"} waiting to reach the host.`,
+            );
+            return;
+        }
+        const hostCount = deferredClientHostCounts.get(eventId) || 0;
+        setDeferredSyncStatus(hostCount
+            ? `The host is holding ${hostCount} encrypted confidential update${hostCount === 1 ? "" : "s"} for reconciliation.`
+            : "");
+        return;
+    }
+    setDeferredSyncStatus("");
+}
+
+function broadcastDeferredQueueStatus(eventId: string, pendingCount: number): void {
+    if (liveRole !== LiveSyncRole.HOST) return;
+    const message = liveDeferredStatusPrefix + JSON.stringify({ eventId, pendingCount });
+    hostChannels.forEach((channel, session) => {
+        if (channel.readyState !== "open"
+            || hostPeerSyncStates.get(session)?.eventId !== eventId) return;
+        channel.send(message);
+    });
+}
+
 function getOpenHostChannelCount(): number {
     return [...hostChannels.values()].filter((channel) => channel.readyState === "open").length;
 }
@@ -933,6 +996,10 @@ function readPersistedLiveRevisions(
             const attendance = state.attendance;
             const inspection = state.inspection;
             const removedStudents = state.removedStudents;
+            const hasNoRestrictedRevisionHistory = Array.isArray(attendance)
+                && attendance.length === 0
+                && Array.isArray(removedStudents)
+                && removedStudents.length === 0;
             if (state.v !== 1 || !Number.isSafeInteger(state.counter) || (state.counter as number) < 0) {
                 localStorage.removeItem(key);
                 core.showErrorPopup("Saved live-sync revisions were invalid and have been cleared.");
@@ -944,8 +1011,9 @@ function readPersistedLiveRevisions(
                     core.showErrorPopup("Saved live-sync revisions were invalid and have been cleared.");
                     return null;
                 }
-            } else if (!isRevisionList(attendance, values.attendance.length)
-                || !isRevisionList(removedStudents, values.removedStudents.length)) {
+            } else if (!hasNoRestrictedRevisionHistory
+                && (!isRevisionList(attendance, values.attendance.length)
+                    || !isRevisionList(removedStudents, values.removedStudents.length))) {
                 localStorage.removeItem(key);
                 core.showErrorPopup("Saved live-sync revisions no longer match this event and have been cleared.");
                 return null;
@@ -957,9 +1025,9 @@ function readPersistedLiveRevisions(
             }
             if (!isPersistedLiveStatusValues(
                 state.values,
-                attendance.length,
+                hasNoRestrictedRevisionHistory ? 0 : attendance.length,
                 inspection.length,
-                removedStudents.length,
+                hasNoRestrictedRevisionHistory ? 0 : removedStudents.length,
             )) {
                 localStorage.removeItem(key);
                 core.showErrorPopup("Saved live-sync revision state was invalid and has been cleared.");
@@ -968,10 +1036,20 @@ function readPersistedLiveRevisions(
             return {
                 v: 1,
                 counter: state.counter as number,
-                attendance,
+                attendance: hasNoRestrictedRevisionHistory
+                    ? values.attendance.map(() => ({ counter: 0, deviceId: core.state.deviceId }))
+                    : attendance,
                 inspection,
-                removedStudents,
-                values: state.values,
+                removedStudents: hasNoRestrictedRevisionHistory
+                    ? values.removedStudents.map(() => ({ counter: 0, deviceId: core.state.deviceId }))
+                    : removedStudents,
+                values: hasNoRestrictedRevisionHistory
+                    ? {
+                        attendance: [...values.attendance],
+                        inspection: [...state.values.inspection],
+                        removedStudents: [...values.removedStudents],
+                    }
+                    : state.values,
             };
         }
     } catch (revisionError) {
@@ -1327,6 +1405,9 @@ function startLiveKeepAlive(): void {
         liveClientHeartbeatTimer = window.setInterval(() => {
             if (clientChannel?.readyState !== "open") return;
             clientChannel.send(liveHeartbeatMessage);
+            void resendDeferredSnapshots(clientChannel).catch((syncError) => {
+                core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+            });
         }, liveKeepAliveIntervalMs);
     }
 }
@@ -1438,6 +1519,182 @@ function addLiveSnapshotMetadata(raw: string, sequence: number): string {
     };
     snapshot.live = live;
     return JSON.stringify(snapshot);
+}
+
+async function createAndSendDeferredSnapshot(
+    channel: RTCDataChannel,
+    localState: LivePeerSyncState,
+    remoteState: LivePeerSyncState,
+    sequence: number,
+): Promise<void> {
+    if (localState.accessLevel !== "confidential"
+        || remoteState.accessLevel !== "permissive"
+        || !localState.eventId
+        || localState.eventId !== remoteState.eventId
+        || !localState.datasetHash
+        || !localState.inspectionHash
+        || localState.inspectionHash !== remoteState.inspectionHash
+        || !remoteState.sessionId) return;
+    const key = core.state.liveSyncDeferredKey;
+    if (!key) {
+        if (!deferredKeyWarningEvents.has(localState.eventId)) {
+            deferredKeyWarningEvents.add(localState.eventId);
+            core.showErrorPopup(
+                "Confidential changes cannot be queued safely because this event has no encrypted confidential key.",
+            );
+        }
+        return;
+    }
+    const snapshot = await createSyncPayload();
+    const parsed = JSON.parse(snapshot) as core.SyncPayload;
+    if (parsed.m !== "confidential" || parsed.h !== localState.datasetHash) return;
+    const metadata = {
+        v: 1 as const,
+        id: createDeferredLiveSyncEnvelopeId(
+            localState.eventId,
+            localState.deviceId,
+            remoteState.deviceId,
+            remoteState.sessionId,
+        ),
+        eventId: localState.eventId,
+        datasetHash: localState.datasetHash,
+        senderDeviceId: localState.deviceId,
+        recipientDeviceId: remoteState.deviceId,
+        hostSessionId: remoteState.sessionId,
+        sequence,
+    };
+    const envelope = await encryptDeferredLiveSyncSnapshot(
+        addLiveSnapshotMetadata(snapshot, sequence),
+        key,
+        metadata,
+    );
+    await saveDeferredLiveSyncSnapshot("outbox", envelope);
+    if (channel !== clientChannel
+        || channel.readyState !== "open"
+        || core.state.eventId !== localState.eventId
+        || core.state.accessLevel !== "confidential"
+        || core.state.liveSyncDeferredKey !== key
+        || clientHostSyncState !== remoteState) return;
+    channel.send(liveDeferredSnapshotPrefix + JSON.stringify(envelope));
+    await refreshDeferredSyncStatus(localState.eventId);
+}
+
+async function resendDeferredSnapshots(channel: RTCDataChannel): Promise<void> {
+    const remoteState = clientHostSyncState;
+    if (!remoteState || channel !== clientChannel || channel.readyState !== "open") return;
+    const eventIds = new Set(core.events.map((event) => event.id));
+    if (core.state.eventId) eventIds.add(core.state.eventId);
+    for (const eventId of eventIds) {
+        const envelopes = await listDeferredLiveSyncSnapshots(
+            "outbox",
+            eventId,
+            remoteState.deviceId,
+        );
+        for (const envelope of envelopes) {
+            if (channel !== clientChannel || channel.readyState !== "open") return;
+            channel.send(liveDeferredSnapshotPrefix + JSON.stringify(envelope));
+        }
+    }
+    await refreshDeferredSyncStatus();
+}
+
+async function handleDeferredSnapshotMessage(
+    session: string,
+    channel: RTCDataChannel,
+    raw: string,
+): Promise<void> {
+    let value: unknown;
+    try {
+        value = JSON.parse(raw);
+    } catch {
+        throw new Error("The connected device sent an invalid deferred update.");
+    }
+    if (!isDeferredLiveSyncEnvelope(value)) {
+        throw new Error("The connected device sent an invalid deferred update.");
+    }
+    const envelope: DeferredLiveSyncEnvelope = value;
+    const remoteState = hostPeerSyncStates.get(session);
+    if (!remoteState
+        || channel !== hostChannels.get(session)
+        || channel.readyState !== "open"
+        || remoteState.deviceId !== envelope.senderDeviceId
+        || remoteState.datasetHash !== envelope.datasetHash
+        || envelope.recipientDeviceId !== core.state.deviceId
+        || !core.events.some((event) => event.id === envelope.eventId)) {
+        throw new Error("The deferred update does not match this connected device or event.");
+    }
+    const existing = (await listDeferredLiveSyncSnapshots("inbox", envelope.eventId))
+        .find((storedEnvelope) => storedEnvelope.id === envelope.id);
+    if (!existing || envelope.sequence > existing.sequence) {
+        failedDeferredSnapshotIds.delete(envelope.id);
+    }
+    await saveDeferredLiveSyncSnapshot("inbox", envelope);
+    const pendingCount = await countDeferredLiveSyncSnapshots("inbox", envelope.eventId);
+    channel.send(liveDeferredAckPrefix + JSON.stringify({
+        id: envelope.id,
+        eventId: envelope.eventId,
+        pendingCount,
+    }));
+    broadcastDeferredQueueStatus(envelope.eventId, pendingCount);
+    if (core.state.eventId === envelope.eventId
+        && core.state.accessLevel === "confidential"
+        && core.state.liveSyncDeferredKey) {
+        await reconcileDeferredLiveSync(envelope.eventId);
+    } else if (core.state.eventId === envelope.eventId) {
+        await refreshDeferredSyncStatus(envelope.eventId);
+    }
+}
+
+async function handleDeferredSnapshotAck(raw: string): Promise<void> {
+    let value: unknown;
+    try {
+        value = JSON.parse(raw);
+    } catch {
+        throw new Error("The live-sync host sent an invalid deferred-update acknowledgement.");
+    }
+    if (!value || typeof value !== "object") {
+        throw new Error("The live-sync host sent an invalid deferred-update acknowledgement.");
+    }
+    const acknowledgement = value as { id?: unknown; eventId?: unknown; pendingCount?: unknown };
+    if (typeof acknowledgement.id !== "string"
+        || typeof acknowledgement.eventId !== "string"
+        || !Number.isSafeInteger(acknowledgement.pendingCount)
+        || (acknowledgement.pendingCount as number) < 0
+        || (acknowledgement.pendingCount as number) > 256) {
+        throw new Error("The live-sync host sent an invalid deferred-update acknowledgement.");
+    }
+    const remoteState = clientHostSyncState;
+    if (!remoteState || acknowledgement.eventId !== remoteState.eventId) return;
+    const pendingEnvelopes = await listDeferredLiveSyncSnapshots(
+        "outbox",
+        acknowledgement.eventId,
+        remoteState.deviceId,
+    );
+    if (!pendingEnvelopes.some((envelope) => envelope.id === acknowledgement.id)) return;
+    await deleteDeferredLiveSyncSnapshot("outbox", acknowledgement.id);
+    await refreshDeferredSyncStatus(acknowledgement.eventId);
+}
+
+async function handleDeferredQueueStatus(raw: string): Promise<void> {
+    let value: unknown;
+    try {
+        value = JSON.parse(raw);
+    } catch {
+        throw new Error("The live-sync host sent an invalid deferred-update status.");
+    }
+    if (!value || typeof value !== "object") {
+        throw new Error("The live-sync host sent an invalid deferred-update status.");
+    }
+    const status = value as { eventId?: unknown; pendingCount?: unknown };
+    if (typeof status.eventId !== "string"
+        || !Number.isSafeInteger(status.pendingCount)
+        || (status.pendingCount as number) < 0
+        || (status.pendingCount as number) > 256) {
+        throw new Error("The live-sync host sent an invalid deferred-update status.");
+    }
+    if (clientHostSyncState?.eventId !== status.eventId) return;
+    deferredClientHostCounts.set(status.eventId, status.pendingCount as number);
+    await refreshDeferredSyncStatus(status.eventId);
 }
 
 function isLiveSyncRevisionEntries(
@@ -1612,22 +1869,29 @@ async function syncLiveHostPeer(session: string): Promise<void> {
     }
 }
 
-async function syncLiveClientPeer(): Promise<void> {
+function syncLiveClientPeer(): Promise<void> {
+    const currentSync = clientSyncQueue.then(syncLiveClientPeerOnce);
+    clientSyncQueue = currentSync.catch(() => { });
+    return currentSync;
+}
+
+async function syncLiveClientPeerOnce(): Promise<void> {
     const channel = clientChannel;
     if (channel?.readyState !== "open") return;
+    const remoteState = clientHostSyncState;
     const localState = await getLivePeerSyncState();
     const localStateText = JSON.stringify(localState);
     if (clientSyncStateAnnouncement !== localStateText) {
         channel.send(liveSyncStatePrefix + localStateText);
         clientSyncStateAnnouncement = localStateText;
     }
-    if (!clientHostSyncState || core.syncRuntime.liveApplyingSnapshot) return;
+    if (!remoteState || core.syncRuntime.liveApplyingSnapshot) return;
     await sendClientAuthChallenge();
-    const requiresProof = livePeerRequiresProof(localState, clientHostSyncState);
+    const requiresProof = livePeerRequiresProof(localState, remoteState);
     const isAuthenticated = !requiresProof
-        || (!localState.proofRequired && !clientHostSyncState.proofRequired)
+        || (!localState.proofRequired && !remoteState.proofRequired)
         || clientAuthenticatedEvent === localState.eventId;
-    const snapshot = await createPeerSnapshot(localState, clientHostSyncState, requiresProof && !isAuthenticated);
+    const snapshot = await createPeerSnapshot(localState, remoteState, requiresProof && !isAuthenticated);
     if (snapshot) {
         if (clientChannel !== channel
             || core.state.eventId !== localState.eventId
@@ -1636,6 +1900,12 @@ async function syncLiveClientPeer(): Promise<void> {
         if (requiresProof && clientAuthenticatedEvent !== localState.eventId
             && snapshotTier !== "permissive") return;
         const sequence = clientSendSequence + 1;
+        await createAndSendDeferredSnapshot(channel, localState, remoteState, sequence);
+        if (clientChannel !== channel
+            || channel.readyState !== "open"
+            || core.state.eventId !== localState.eventId
+            || core.state.accessLevel !== localState.accessLevel
+            || clientHostSyncState !== remoteState) return;
         channel.send(liveSnapshotPrefix + addLiveSnapshotMetadata(snapshot, sequence));
         clientSendSequence = sequence;
     }
@@ -1816,7 +2086,7 @@ function queueLiveSnapshot(
     hostSession?: string,
     channel?: RTCDataChannel,
 ): void {
-    liveSnapshotReceiveQueue = liveSnapshotReceiveQueue.then(async () => {
+    void serializeLiveSnapshotTask(async () => {
         if (!isCurrent()) return;
         await receiveLiveSnapshot(raw, remoteState, hostSession, isCurrent, channel);
     }).catch((syncError) => {
@@ -1824,6 +2094,94 @@ function queueLiveSnapshot(
             core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
         }
     });
+}
+
+function serializeLiveSnapshotTask(task: () => Promise<void>): Promise<void> {
+    const nextTask = liveSnapshotReceiveQueue.then(task);
+    liveSnapshotReceiveQueue = nextTask.catch(() => { });
+    return nextTask;
+}
+
+const failedDeferredSnapshotIds = new Set<string>();
+
+async function reconcileDeferredLiveSyncNow(eventId: string): Promise<void> {
+    const key = core.state.liveSyncDeferredKey;
+    if (liveRole !== LiveSyncRole.HOST
+        || core.state.eventId !== eventId
+        || core.state.accessLevel !== "confidential"
+        || !key) return;
+    const envelopes = await listDeferredLiveSyncSnapshots("inbox", eventId);
+    let appliedCount = 0;
+    core.syncRuntime.liveApplyingSnapshot = true;
+    try {
+        for (const envelope of envelopes) {
+            if (liveRole !== LiveSyncRole.HOST
+                || core.state.eventId !== eventId
+                || core.state.accessLevel !== "confidential"
+                || core.state.liveSyncDeferredKey !== key) return;
+            if (failedDeferredSnapshotIds.has(envelope.id)) continue;
+            try {
+                const raw = await decryptDeferredLiveSyncSnapshot(envelope, key);
+                if (liveRole !== LiveSyncRole.HOST
+                    || core.state.eventId !== eventId
+                    || core.state.accessLevel !== "confidential"
+                    || core.state.liveSyncDeferredKey !== key) return;
+                const payload = JSON.parse(raw) as core.ParsedSyncPayload;
+                if (payload.v !== 6
+                    || payload.m !== "confidential"
+                    || payload.e !== envelope.eventId
+                    || payload.h !== envelope.datasetHash
+                    || envelope.recipientDeviceId !== core.state.deviceId
+                    || !payload.d
+                    || payload.d.id !== envelope.senderDeviceId
+                    || payload.d.role !== "device"
+                    || !isLiveSyncMetadata(payload.live, "confidential")
+                    || payload.live.sequence !== envelope.sequence) {
+                    throw new Error("The encrypted update metadata does not match its snapshot.");
+                }
+                await applyLiveSnapshot(
+                    raw,
+                    false,
+                    false,
+                    () => liveRole === LiveSyncRole.HOST
+                        && core.state.eventId === eventId
+                        && core.state.accessLevel === "confidential"
+                        && core.state.liveSyncDeferredKey === key,
+                );
+                if (liveRole !== LiveSyncRole.HOST
+                    || core.state.eventId !== eventId
+                    || core.state.accessLevel !== "confidential"
+                    || core.state.liveSyncDeferredKey !== key) return;
+                await deleteDeferredLiveSyncSnapshot("inbox", envelope.id);
+                failedDeferredSnapshotIds.delete(envelope.id);
+                appliedCount += 1;
+            } catch (syncError) {
+                failedDeferredSnapshotIds.add(envelope.id);
+                core.showErrorPopup(
+                    `A queued confidential update could not be reconciled and remains encrypted: ${
+                        syncError instanceof Error ? syncError.message : String(syncError)
+                    }`,
+                );
+            }
+        }
+    } finally {
+        core.syncRuntime.liveApplyingSnapshot = false;
+    }
+    const pendingCount = await countDeferredLiveSyncSnapshots("inbox", eventId);
+    if (core.state.eventId === eventId) {
+        await refreshDeferredSyncStatus(eventId);
+        broadcastDeferredQueueStatus(eventId, pendingCount);
+    }
+    if (appliedCount
+        && liveRole === LiveSyncRole.HOST
+        && core.state.eventId === eventId
+        && core.state.accessLevel === "confidential") {
+        await broadcastLiveSnapshot();
+    }
+}
+
+function reconcileDeferredLiveSync(eventId: string): Promise<void> {
+    return serializeLiveSnapshotTask(() => reconcileDeferredLiveSyncNow(eventId));
 }
 
 function configureHostChannel(session: string, channel: RTCDataChannel): void {
@@ -1945,6 +2303,13 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
                 hostPeerSyncStates.set(session, remoteState);
                 hostPeerDeviceIds.set(session, remoteState.deviceId);
                 const persistedPeer = rememberHostPeer(remoteState.deviceId);
+                if (remoteState.eventId) {
+                    void countDeferredLiveSyncSnapshots("inbox", remoteState.eventId)
+                        .then((pendingCount) => broadcastDeferredQueueStatus(remoteState.eventId || "", pendingCount))
+                        .catch((syncError) => {
+                            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+                        });
+                }
                 hostPeerForcedPermissive.set(session, persistedPeer.forcedPermissive);
                 if (persistedPeer.forcedPermissive
                     && remoteState.eventId === core.state.eventId
@@ -1983,6 +2348,16 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
             return;
         }
         if (message.startsWith(liveKeepAlivePrefix)) return;
+        if (message.startsWith(liveDeferredSnapshotPrefix)) {
+            void handleDeferredSnapshotMessage(
+                session,
+                channel,
+                message.slice(liveDeferredSnapshotPrefix.length),
+            ).catch((syncError) => {
+                core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+            });
+            return;
+        }
         if (!message.startsWith(liveSnapshotPrefix)) return;
         const remoteState = hostPeerSyncStates.get(session);
         queueLiveSnapshot(
@@ -2095,6 +2470,7 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
     clientSendSequence = 0;
     clientReceiveSequence = 0;
     clientAcknowledgedSequence = 0;
+    deferredClientHostCounts.clear();
     liveRole = LiveSyncRole.CLIENT;
     liveClientHostDeviceId = null;
     liveClientDeviceCount = 0;
@@ -2203,6 +2579,18 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
                 return;
             }
             if (message.startsWith(liveKeepAlivePrefix)) return;
+            if (message.startsWith(liveDeferredAckPrefix)) {
+                void handleDeferredSnapshotAck(message.slice(liveDeferredAckPrefix.length)).catch((syncError) => {
+                    core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+                });
+                return;
+            }
+            if (message.startsWith(liveDeferredStatusPrefix)) {
+                void handleDeferredQueueStatus(message.slice(liveDeferredStatusPrefix.length)).catch((syncError) => {
+                    core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+                });
+                return;
+            }
             if (message.startsWith(liveDeviceNamePrefix)) {
                 const deviceName = message.slice(liveDeviceNamePrefix.length).trim();
                 if (!deviceName || deviceName.length > 40) {
@@ -2241,7 +2629,10 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
                         clientAuthChallenge = null;
                     }
                     persistLiveSession();
-                    void syncLiveClientPeer().catch((syncError) => {
+                    const syncTask = changedHost
+                        ? resendDeferredSnapshots(channel).then(() => syncLiveClientPeer())
+                        : syncLiveClientPeer();
+                    void syncTask.catch((syncError) => {
                         core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
                     });
                 } catch (syncError) {
@@ -2809,6 +3200,9 @@ async function openQrSync(): Promise<void> {
 async function openLiveSync(): Promise<void> {
     core.syncMethodDialog.close();
     core.liveSyncDialog.showModal();
+    void refreshDeferredSyncStatus().catch((syncError) => {
+        core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+    });
     void lockSyncOrientation();
     if (liveRole === null) {
         core.liveSyncCanvas.hidden = true;
@@ -2972,3 +3366,4 @@ core.syncReviewList.addEventListener("click", (event) => {
 
 
 core.setBroadcastLiveSnapshotCallback(broadcastLiveSnapshot);
+core.setReconcileDeferredLiveSyncCallback(reconcileDeferredLiveSync);
