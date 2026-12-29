@@ -27,6 +27,11 @@ both devices have selected the same event and their data fingerprints match.
 The devices exchange event ID, access level, and applicable fingerprints only
 after the data channel opens.
 
+Changing access level also keeps the connection open. When upgrading from
+permissive to confidential access, the client continues syncing inspection
+data while the confidential records load, then resumes full-data sync when
+loading succeeds.
+
 ## Compact signalling token
 
 The host offer and guest answer use the same compact binary payload in both

@@ -55,3 +55,12 @@ test("mixed access syncs only matching inspection data", () => {
         state("permissive", null, "inspection-b"),
     )).toBeNull();
 });
+
+test("live data sync resumes across a client access downgrade and upgrade", () => {
+    const confidential = state("confidential", "full", "inspection");
+    const permissive = state("permissive", null, "inspection");
+
+    expect(getLiveSyncDataTier(confidential, permissive)).toBe("permissive");
+    expect(getLiveSyncDataTier(permissive, confidential)).toBe("permissive");
+    expect(getLiveSyncDataTier(confidential, confidential)).toBe("confidential");
+});

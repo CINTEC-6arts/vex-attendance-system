@@ -11,6 +11,7 @@ import type { PackedEventData } from "../lib/types";
 
 const packedEvents = new Map<string, PackedEventData>();
 let isCheckingPassword = false;
+let isChangingAccess = false;
 let confidentialRetryUsed = false;
 let remoteDowngradeRequiresReauth = false;
 
@@ -302,6 +303,7 @@ function updateAccessControls(): void {
     core.retryConfidentialAccessButton.hidden = (!event?.access.permissive && !remoteDowngradeRequiresReauth)
         || (core.state.accessLevel === "permissive" && confidentialRetryUsed)
         || !core.state.accessLevel;
+    core.retryConfidentialAccessButton.disabled = isChangingAccess;
     const accessAction = confidential
         ? "Switch to permissive access"
         : "Try confidential access";
@@ -350,16 +352,17 @@ async function loadEventData(requiredTier?: core.AccessLevel) {
         core.passwordProgress.hidden = true;
     }
     const { files, tier, liveSyncProofKey, requiresLiveSyncProof } = loaded;
-    core.state.accessLevel = tier;
-    core.state.liveSyncProofKey = liveSyncProofKey;
-    core.state.liveSyncProofRequired = requiresLiveSyncProof;
-    updateAccessControls();
     core.loadingProgress.value = 1;
     if (tier === "permissive") {
         const inspectionCsv = files.get("inspection.csv");
         if (!inspectionCsv) throw new Error(`Inspection archive for ${event.eventName} does not contain inspection.csv.`);
-        core.state.teams = parseInspectionCSV(await inspectionCsv.text());
+        const teams = parseInspectionCSV(await inspectionCsv.text());
+        core.state.teams = teams;
         core.state.records = [];
+        core.state.accessLevel = tier;
+        core.state.liveSyncProofKey = liveSyncProofKey;
+        core.state.liveSyncProofRequired = requiresLiveSyncProof;
+        updateAccessControls();
         core.loadingProgress.hidden = true;
         return;
     }
@@ -392,6 +395,10 @@ async function loadEventData(requiredTier?: core.AccessLevel) {
     }
     core.state.records = records;
     core.state.teams = [];
+    core.state.accessLevel = tier;
+    core.state.liveSyncProofKey = liveSyncProofKey;
+    core.state.liveSyncProofRequired = requiresLiveSyncProof;
+    updateAccessControls();
 }
 
 function getTeamGradient(records: core.RecordEntry[], width: number | null = null): string {
@@ -1176,8 +1183,10 @@ export async function retryConfidentialAccess(): Promise<void> {
         downgradeToPermissive();
         return;
     }
-    if (core.state.accessLevel !== "permissive" || confidentialRetryUsed) return;
+    if (core.state.accessLevel !== "permissive" || confidentialRetryUsed || isChangingAccess) return;
     const inspectionTeams = core.state.teams;
+    isChangingAccess = true;
+    updateAccessControls();
     try {
         await loadEventData("confidential");
         confidentialRetryUsed = true;
@@ -1202,6 +1211,9 @@ export async function retryConfidentialAccess(): Promise<void> {
         } else {
             core.showErrorPopup(`Unable to unlock confidential access: ${loadError instanceof Error ? loadError.message : String(loadError)}`);
         }
+    } finally {
+        isChangingAccess = false;
+        updateAccessControls();
     }
 }
 
