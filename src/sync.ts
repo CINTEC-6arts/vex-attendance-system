@@ -659,7 +659,6 @@ const liveProbeMessage = `${liveKeepAlivePrefix}probe`;
 const livePongMessage = `${liveKeepAlivePrefix}pong`;
 const liveResyncRequestMessage = `${liveKeepAlivePrefix}resync`;
 const liveAckPrefix = `${liveKeepAlivePrefix}ack:`;
-const legacyLivePingMessage = `${liveKeepAlivePrefix}ping`;
 const liveDeviceCountPrefix = "vex-devices:";
 const liveDeferredSnapshotPrefix = "vex-deferred:";
 const liveDeferredAckPrefix = "vex-deferred-ack:";
@@ -2343,7 +2342,7 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
             }
             return;
         }
-        if (message === liveHeartbeatMessage || message === livePongMessage || message === legacyLivePingMessage) {
+        if (message === liveHeartbeatMessage || message === livePongMessage) {
             recordHostKeepAlive(session);
             return;
         }
@@ -2574,7 +2573,7 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
                 }
                 return;
             }
-            if (message === liveProbeMessage || message === legacyLivePingMessage) {
+            if (message === liveProbeMessage) {
                 if (channel.readyState === "open") channel.send(livePongMessage);
                 return;
             }
@@ -2840,7 +2839,6 @@ async function applyLiveSnapshot(
     persistLiveRevisions();
     core.saveAttendance();
     core.renderPreservingScrollCallback();
-    await refreshSyncQr();
 
     if (!showChanges) return;
 
@@ -2922,10 +2920,12 @@ async function applySyncPayload(
         }
         core.mergeEventNotes(payload.n, source, payload.d);
         core.renderPreservingScrollCallback();
-        await refreshSyncQr();
-        core.syncMessage.textContent = payload.i === undefined
-            ? "Team notes synced. Share or scan the updated QR code."
-            : "Inspection statuses and team notes synced. Share or scan the updated QR code.";
+        if (!live) {
+            await refreshSyncQr();
+            core.syncMessage.textContent = payload.i === undefined
+                ? "Team notes synced. Share or scan the updated QR code."
+                : "Inspection statuses and team notes synced. Share or scan the updated QR code.";
+        }
         return;
     }
     requireConfidentialAccess();
@@ -2959,8 +2959,12 @@ async function applySyncPayload(
     core.saveAttendance();
     core.renderPreservingScrollCallback();
     const importedCount = [...importedCounts.values()].reduce((total, count) => total + count, 0);
-    await refreshSyncQr();
-    core.syncMessage.textContent = discrepancies.size ? "Review the flagged differences before applying them." : "Ready to scan or share the updated QR code.";
+    if (!live) {
+        await refreshSyncQr();
+        core.syncMessage.textContent = discrepancies.size
+            ? "Review the flagged differences before applying them."
+            : "Ready to scan or share the updated QR code.";
+    }
     core.syncStatusTally.replaceChildren(...[
         [core.AttendanceStatus.PRESENT, "Present", "check"],
         [core.AttendanceStatus.ABSENT, "Absent", "close"],
@@ -3340,7 +3344,7 @@ core.applySyncReviewButton.addEventListener("click", async () => {
     discrepancies.clear();
     core.syncReviewDialog.close();
     core.syncMessage.textContent = `Applied ${appliedCount} reviewed status${appliedCount === 1 ? "" : "es"}.`;
-    await refreshSyncQr();
+    if (core.syncDialog.open) await refreshSyncQr();
     if (liveRole === LiveSyncRole.HOST) await broadcastLiveSnapshot();
 });
 const chooseAllSyncSource = (source: "local" | "incoming"): void => {
