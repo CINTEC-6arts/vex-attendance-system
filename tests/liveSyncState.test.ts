@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { getLiveSyncDataTier, type LivePeerSyncState } from "../lib/liveSyncState";
+import { getLiveSyncDataTier, type LivePeerSyncState } from "#lib/liveSyncState";
 
 function state(
     accessLevel: LivePeerSyncState["accessLevel"],

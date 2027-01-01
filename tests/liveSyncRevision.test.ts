@@ -4,7 +4,7 @@ import {
     decodeLiveSyncRevisions,
     encodeLiveSyncRevisions,
     type LiveSyncStatusRevisions,
-} from "./liveSyncRevision";
+} from "#lib/liveSyncRevision";
 
 test("live revisions encode sparsely and round-trip all field groups", () => {
     const revisions: LiveSyncStatusRevisions = {

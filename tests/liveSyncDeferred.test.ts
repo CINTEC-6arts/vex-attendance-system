@@ -4,7 +4,7 @@ import {
     decryptDeferredLiveSyncSnapshot,
     deriveDeferredLiveSyncKey,
     encryptDeferredLiveSyncSnapshot,
-} from "./liveSyncDeferred";
+} from "#lib/liveSyncDeferred";
 
 const metadata = {
     v: 1 as const,

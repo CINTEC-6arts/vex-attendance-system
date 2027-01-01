@@ -4,10 +4,10 @@ import {
     ARGON2_ITERATIONS,
     ARGON2_MEMORY_KIB,
     ARGON2_PARALLELISM,
-} from "../lib/argon";
-import { deriveLiveSyncProofKey } from "../lib/liveSyncAuth";
-import { deriveDeferredLiveSyncKey } from "../lib/liveSyncDeferred";
-import type { AccessTier, PackedEventArchive, PackedEventData } from "../lib/types";
+} from "#lib/argon";
+import { deriveLiveSyncProofKey } from "#lib/liveSyncAuth";
+import { deriveDeferredLiveSyncKey } from "#lib/liveSyncDeferred";
+import type { AccessTier, PackedEventArchive, PackedEventData } from "#lib/types";
 
 export type PackedEventFiles = Map<string, Blob>;
 

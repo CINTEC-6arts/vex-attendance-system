@@ -7,7 +7,7 @@ import {
     decodeLiveSignalTokenBytes,
     encodeLiveSignalBytes,
     encodeLiveSignalPayload,
-} from "../lib/liveSignal";
+} from "#lib/liveSignal";
 
 const fingerprint = "1F:30:4E:E5:FF:6D:2D:BC:4F:BB:2B:9E:33:62:9E:C9:54:FA:31:AA:8D:25:F2:3B:FA:97:C0:F3:FB:D3:A3:D9";
 

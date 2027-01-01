@@ -1,9 +1,9 @@
 import fs from "fs";
 import path from "path";
-import { createTarGz } from "./zipHelper";
-import { computeSHA256, encryptFile } from "./cryptHelper";
-import { parseCSVRows } from "./csv";
-import { type UnpackedEventData, type PackedEventArchive, type PackedEventData, type PasswordVerifier } from "./types";
+import { createTarGz } from "#lib/zipHelper";
+import { computeSHA256, encryptFile } from "#lib/cryptHelper";
+import { parseCSVRows } from "#lib/csv";
+import { type UnpackedEventData, type PackedEventArchive, type PackedEventData, type PasswordVerifier } from "#lib/types";
 
 async function packArchive(
     eventData: UnpackedEventData,

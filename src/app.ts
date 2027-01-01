@@ -1,13 +1,13 @@
-import * as core from "./core";
+import * as core from "#src/core";
 import {
     loadPackedEvent,
     PasswordCancelledError,
     WrongPasswordError,
-} from "./packedData";
-import { parseCSVRows } from "../lib/csv";
-import { getActiveStudents } from "../lib/removedStudents";
-import { getStudentWarnings } from "../lib/studentWarnings";
-import type { PackedEventData } from "../lib/types";
+} from "#src/packedData";
+import { parseCSVRows } from "#lib/csv";
+import { getActiveStudents } from "#lib/removedStudents";
+import { getStudentWarnings } from "#lib/studentWarnings";
+import type { PackedEventData } from "#lib/types";
 
 const packedEvents = new Map<string, PackedEventData>();
 let isCheckingPassword = false;
@@ -288,8 +288,7 @@ async function reconcileDeferredLiveSync(eventId: string): Promise<void> {
         await core.reconcileDeferredLiveSyncCallback(eventId);
     } catch (syncError) {
         core.showErrorPopup(
-            `Deferred confidential updates could not be reconciled: ${
-                syncError instanceof Error ? syncError.message : String(syncError)
+            `Deferred confidential updates could not be reconciled: ${syncError instanceof Error ? syncError.message : String(syncError)
             }`,
         );
     }
@@ -962,20 +961,20 @@ export function render(): void {
                         label: string;
                         description: string;
                     }> = [
-                        { key: "overage", label: "Overage", description: "Outside the division age range" },
-                        { key: "studentProofMissing", label: "Student proof missing", description: "Student proof has not been submitted" },
-                        { key: "consentFormMissing", label: "Consent form missing", description: "Consent form has not been submitted" },
-                        { key: "imageMissing", label: "Image missing", description: "No student image is available" },
-                    ];
+                            { key: "overage", label: "Overage", description: "Outside the division age range" },
+                            { key: "studentProofMissing", label: "Student proof missing", description: "Student proof has not been submitted" },
+                            { key: "consentFormMissing", label: "Consent form missing", description: "Consent form has not been submitted" },
+                            { key: "imageMissing", label: "Image missing", description: "No student image is available" },
+                        ];
                     warningContainer.replaceChildren(...warnings
                         .filter(({ key }) => studentWarnings[key])
                         .map(({ label, description }) => createWarningBadge(label, description)),
-                    ...(studentWarnings.duplicateTeamCode
-                        ? [createWarningBadge(
-                            `Duplicated · Team ${studentWarnings.duplicateTeamCode}`,
-                            `Duplicated registration associated with team ${studentWarnings.duplicateTeamCode}`,
-                        )]
-                        : []));
+                        ...(studentWarnings.duplicateTeamCode
+                            ? [createWarningBadge(
+                                `Duplicated · Team ${studentWarnings.duplicateTeamCode}`,
+                                `Duplicated registration associated with team ${studentWarnings.duplicateTeamCode}`,
+                            )]
+                            : []));
                     warningContainer.hidden = !warningContainer.childElementCount;
                     const studentNote = core.getStudentNote(record);
                     const noteControl = core.child<HTMLButtonElement>(person, "[data-student-note]");

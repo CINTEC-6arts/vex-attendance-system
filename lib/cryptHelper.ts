@@ -10,8 +10,8 @@ import {
     ARGON2_MEMORY_KIB,
     ARGON2_PARALLELISM,
     deriveArgon2Key,
-} from './argon';
-import type { PasswordVerifier } from './types';
+} from '#lib/argon';
+import type { PasswordVerifier } from '#lib/types';
 
 const IV_LENGTH = 12;
 const SALT_LENGTH = 16;

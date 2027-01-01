@@ -1,7 +1,7 @@
-import * as app from "./app";
-import { createChangelogCsv } from "../lib/changelog";
+import * as app from "#src/app";
+import { createChangelogCsv } from "#lib/changelog";
 import { zipSync } from "fflate";
-import * as core from "./core";
+import * as core from "#src/core";
 
 const currentDateTimeFormatter = new Intl.DateTimeFormat("en-GB", {
     day: "2-digit",

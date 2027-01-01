@@ -1,10 +1,10 @@
 import * as QRCode from "qrcode";
 import jsQR from "jsqr";
-import * as core from "./core";
-import * as app from "./app";
-import { packInspectionStatuses, unpackInspectionStatuses } from "../lib/inspectionSync";
-import { createLiveSyncProof, verifyLiveSyncProof } from "../lib/liveSyncAuth";
-import { createPermissiveLiveSnapshot } from "../lib/liveSyncPayload";
+import * as core from "#src/core";
+import * as app from "#src/app";
+import { packInspectionStatuses, unpackInspectionStatuses } from "#lib/inspectionSync";
+import { createLiveSyncProof, verifyLiveSyncProof } from "#lib/liveSyncAuth";
+import { createPermissiveLiveSnapshot } from "#lib/liveSyncPayload";
 import {
     compareLiveSyncRevisions,
     decodeLiveSyncRevisions,
@@ -12,16 +12,16 @@ import {
     type LiveSyncMetadata,
     type LiveSyncRevision,
     type LiveSyncStatusRevisions,
-} from "../lib/liveSyncRevision";
+} from "#lib/liveSyncRevision";
 import {
     decodeLiveSignalBytes,
     decodeLiveSignalPayload,
     decodeLiveSignalTokenBytes,
     encodeLiveSignalPayload,
     type LiveSignalDescription,
-} from "../lib/liveSignal";
-import { getLiveSyncDataTier, type LivePeerSyncState } from "../lib/liveSyncState";
-import { countRecentLiveSyncHeartbeats } from "../lib/liveSyncPresence";
+} from "#lib/liveSignal";
+import { getLiveSyncDataTier, type LivePeerSyncState } from "#lib/liveSyncState";
+import { countRecentLiveSyncHeartbeats } from "#lib/liveSyncPresence";
 import {
     countDeferredLiveSyncSnapshots,
     createDeferredLiveSyncEnvelopeId,
@@ -32,7 +32,7 @@ import {
     saveDeferredLiveSyncSnapshot,
     deleteDeferredLiveSyncSnapshot,
     type DeferredLiveSyncEnvelope,
-} from "../lib/liveSyncDeferred";
+} from "#lib/liveSyncDeferred";
 
 let syncStream: MediaStream | null = null;
 let syncCameraRequestId = 0;
@@ -101,8 +101,7 @@ function readPersistedLiveSession(): PersistedLiveSession | null {
     } catch (sessionError) {
         localStorage.removeItem(liveSessionStorageKey);
         core.showErrorPopup(
-            `Saved live-sync session data could not be read: ${
-                sessionError instanceof Error ? sessionError.message : String(sessionError)
+            `Saved live-sync session data could not be read: ${sessionError instanceof Error ? sessionError.message : String(sessionError)
             }`,
         );
         return null;
@@ -1054,8 +1053,7 @@ function readPersistedLiveRevisions(
     } catch (revisionError) {
         localStorage.removeItem(key);
         core.showErrorPopup(
-            `Saved live-sync revisions could not be read: ${
-                revisionError instanceof Error ? revisionError.message : String(revisionError)
+            `Saved live-sync revisions could not be read: ${revisionError instanceof Error ? revisionError.message : String(revisionError)
             }`,
         );
         return null;
@@ -1860,7 +1858,7 @@ async function syncLiveHostPeer(session: string): Promise<void> {
             || core.state.accessLevel !== localState.accessLevel) return;
         const snapshotTier = (JSON.parse(snapshot) as core.SyncPayload).m;
         if ((hostPeerForcedPermissive.get(session) === true
-                || (requiresProof && hostPeerAuthenticatedEvents.get(session) !== localState.eventId))
+            || (requiresProof && hostPeerAuthenticatedEvents.get(session) !== localState.eventId))
             && snapshotTier !== "permissive") return;
         const sequence = (hostSendSequences.get(session) || 0) + 1;
         channel.send(liveSnapshotPrefix + addLiveSnapshotMetadata(snapshot, sequence));
@@ -2157,8 +2155,7 @@ async function reconcileDeferredLiveSyncNow(eventId: string): Promise<void> {
             } catch (syncError) {
                 failedDeferredSnapshotIds.add(envelope.id);
                 core.showErrorPopup(
-                    `A queued confidential update could not be reconciled and remains encrypted: ${
-                        syncError instanceof Error ? syncError.message : String(syncError)
+                    `A queued confidential update could not be reconciled and remains encrypted: ${syncError instanceof Error ? syncError.message : String(syncError)
                     }`,
                 );
             }
@@ -2432,8 +2429,7 @@ async function createLiveHostOffer(): Promise<void> {
         updateLivePairingPresentation();
         const connectedDevices = getOpenHostChannelCount();
         core.liveSyncMessage.textContent = connectedDevices
-            ? `${connectedDevices} device${connectedDevices === 1 ? "" : "s"} connected. ${
-                livePairingMethod === "qr" ? "Let another device scan this offer." : "Share this offer with another device."
+            ? `${connectedDevices} device${connectedDevices === 1 ? "" : "s"} connected. ${livePairingMethod === "qr" ? "Let another device scan this offer." : "Share this offer with another device."
             }`
             : livePairingMethod === "qr"
                 ? "Let a device scan this live-sync offer."
@@ -2763,8 +2759,7 @@ async function copyLiveSignal(textArea: HTMLTextAreaElement, signalName: string)
         textArea.focus();
         textArea.select();
         core.showErrorPopup(
-            `Could not copy the ${signalName}. The text is selected so you can copy it manually. ${
-                copyError instanceof Error ? copyError.message : String(copyError)
+            `Could not copy the ${signalName}. The text is selected so you can copy it manually. ${copyError instanceof Error ? copyError.message : String(copyError)
             }`,
         );
     }

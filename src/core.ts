@@ -1,8 +1,8 @@
 
-import { createChangelogEntry, type ChangelogChange, type ChangelogEntry } from "../lib/changelog";
-import type { LiveSyncMetadata } from "../lib/liveSyncRevision";
-import { mergeNoteEntries, type NoteEntry } from "../lib/notes";
-import { removedStudentKey } from "../lib/removedStudents";
+import { createChangelogEntry, type ChangelogChange, type ChangelogEntry } from "#lib/changelog";
+import type { LiveSyncMetadata } from "#lib/liveSyncRevision";
+import { mergeNoteEntries, type NoteEntry } from "#lib/notes";
+import { removedStudentKey } from "#lib/removedStudents";
 
 declare global {
     interface BarcodeDetectorOptions {
@@ -52,7 +52,7 @@ export type InspectionTeam = {
     division: Division;
     organisation: string;
 };
-export type { NoteEntry } from "../lib/notes";
+export type { NoteEntry } from "#lib/notes";
 export type SyncNotes = {
     teams: NoteEntry[];
     students: NoteEntry[];

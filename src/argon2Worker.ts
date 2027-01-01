@@ -1,4 +1,4 @@
-import { deriveArgon2Key } from "../lib/argon";
+import { deriveArgon2Key } from "#lib/argon";
 
 type DeriveMessage = {
     password: string;

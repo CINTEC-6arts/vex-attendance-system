@@ -3,7 +3,7 @@ import {
     createLiveSyncProof,
     deriveLiveSyncProofKey,
     verifyLiveSyncProof,
-} from "./liveSyncAuth";
+} from "#lib/liveSyncAuth";
 
 test("confidential live-sync proof is bound to the key, event, session, and challenge", async () => {
     const keyBytes = new Uint8Array(32).fill(42);

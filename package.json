@@ -9,6 +9,10 @@
         "_pack-data": "bun scripts/pack-data.ts",
         "typecheck": "tsc --noEmit"
     },
+    "imports": {
+        "#src/*": "./src/*.ts",
+        "#lib/*": "./lib/*.ts"
+    },
     "devDependencies": {
         "@types/archiver": "^8.0.0",
         "@types/bun": "latest",

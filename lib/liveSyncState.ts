@@ -1,4 +1,4 @@
-import type { AccessLevel } from "../src/core";
+import type { AccessLevel } from "#src/core";
 
 export type LivePeerSyncState = {
     v: 1;
