@@ -2,6 +2,7 @@ import * as QRCode from "qrcode";
 import * as core from "#src/core";
 import * as app from "#src/app";
 import { BrowserSyncCamera } from "#src/sync/browserCamera";
+import { BrowserLiveRevisionStore } from "#src/sync/liveRevisionStore";
 import { unpackInspectionStatuses } from "#lib/inspectionSync";
 import {
     applyInspectionStatuses,
@@ -46,6 +47,7 @@ import {
 } from "#lib/liveSyncDeferred";
 
 const syncCamera = new BrowserSyncCamera();
+const liveRevisionStore = new BrowserLiveRevisionStore();
 let liveScanRunner: (() => void) | null = null;
 let lastScannedPayload = "";
 let lastScannedAt = 0;
@@ -64,19 +66,6 @@ type PersistedLiveSession = {
     role: LiveSyncRole | null;
     hostDeviceId: string | null;
     peers: PersistedHostPeer[];
-};
-type LiveStatusValues = {
-    attendance: core.AttendanceStatus[];
-    inspection: core.InspectionStatus[];
-    removedStudents: boolean[];
-};
-type PersistedLiveRevisions = {
-    v: 1;
-    counter: number;
-    attendance: LiveSyncRevision[];
-    inspection: LiveSyncRevision[];
-    removedStudents: LiveSyncRevision[];
-    values: LiveStatusValues;
 };
 const liveSessionStorageKey = "vex-live-sync-session-v1";
 
@@ -179,20 +168,9 @@ const deferredKeyWarningEvents = new Set<string>();
 let clientAuthenticatedEvent: string | null = null;
 let clientAuthChallenge: { eventId: string; sessionId: string; challenge: string } | null = null;
 let liveSnapshotReceiveQueue: Promise<void> = Promise.resolve();
-let liveRevisionEventId: string | null = null;
-let liveRevisionCounter = 0;
-let liveAttendanceRevisions: LiveSyncRevision[] = [];
-let liveInspectionRevisions: LiveSyncRevision[] = [];
-let liveRemovedStudentRevisions: LiveSyncRevision[] = [];
-let livePersistedStatusValues: LiveStatusValues | null = null;
 let clientSendSequence = 0;
 let clientReceiveSequence = 0;
 let clientAcknowledgedSequence = 0;
-let observedLiveStatusState: {
-    attendance: core.AttendanceStatus[];
-    inspection: core.InspectionStatus[];
-    removedStudents: boolean[];
-} | null = null;
 const discrepancies = new Map<string, { name: string; local: core.AttendanceStatus; incoming: core.AttendanceStatus }>();
 const pendingSyncChoices = new Map<string, {
     record: core.RecordEntry;
@@ -392,7 +370,7 @@ function applyRevisionAwareInspectionStatuses(
     sourceDevice: core.SyncDevice,
 ): void {
     if (value === undefined) return;
-    syncLiveRevisionState();
+    liveRevisionStore.synchronize();
     const teams = core.getEventInspectionTeams();
     const statusCodes = unpackInspectionStatuses(value, teams.length);
     let changed = false;
@@ -402,14 +380,13 @@ function applyRevisionAwareInspectionStatuses(
         if (!status || !incomingRevision) {
             throw new Error("This live sync contains invalid inspection revisions.");
         }
-        if (compareLiveSyncRevisions(incomingRevision, liveInspectionRevisions[index]) <= 0) return;
+        if (compareLiveSyncRevisions(incomingRevision, liveRevisionStore.getRevision("inspection", index)) <= 0) return;
         if (!(preserveNotInspected && status === core.InspectionStatus.NOT_INSPECTED)
             && core.getTeamInspectionStatus(team.teamCode, team.division) !== status) {
             core.setInspectionStatus(team.teamCode, team.division, status, "live-sync", sourceDevice);
             changed = true;
         }
-        liveInspectionRevisions[index] = incomingRevision;
-        liveRevisionCounter = Math.max(liveRevisionCounter, incomingRevision.counter);
+        liveRevisionStore.acceptIncomingRevision("inspection", index, incomingRevision);
     });
     if (changed) core.saveInspection();
 }
@@ -419,17 +396,16 @@ function applyRevisionAwareRemovedStudents(
     incomingRevisions: LiveSyncRevision[],
     sourceDevice: core.SyncDevice,
 ): void {
-    syncLiveRevisionState();
+    liveRevisionStore.synchronize();
     const removed = new Set(core.getRemovedStudentIndices());
     const incomingRemoved = new Set(removedIndices);
     core.state.records.forEach((record, index) => {
         const incomingRevision = incomingRevisions[index];
         if (!incomingRevision) throw new Error("This live sync contains invalid student revisions.");
-        if (compareLiveSyncRevisions(incomingRevision, liveRemovedStudentRevisions[index]) <= 0) return;
+        if (compareLiveSyncRevisions(incomingRevision, liveRevisionStore.getRevision("removedStudents", index)) <= 0) return;
         if (incomingRemoved.has(index)) removed.add(index);
         else removed.delete(index);
-        liveRemovedStudentRevisions[index] = incomingRevision;
-        liveRevisionCounter = Math.max(liveRevisionCounter, incomingRevision.counter);
+        liveRevisionStore.acceptIncomingRevision("removedStudents", index, incomingRevision);
     });
     core.mergeRemovedStudentIndices([...removed], "live-sync", sourceDevice);
 }
@@ -699,257 +675,6 @@ function describeLivePeer(
 ): string {
     const identifier = deviceId ? deviceId.slice(-8) : "ID unavailable";
     return `${deviceName?.trim() || role} (${identifier})`;
-}
-
-function currentLiveStatusValues(): LiveStatusValues {
-    return {
-        attendance: core.state.records.map((record) => core.getAttendanceStatus(record)),
-        inspection: core.getEventInspectionTeams().map((team) =>
-            core.getTeamInspectionStatus(team.teamCode, team.division)
-        ),
-        removedStudents: core.state.records.map((record) => core.isStudentRemoved(record)),
-    };
-}
-
-function isRevisionList(value: unknown, length: number): value is LiveSyncRevision[] {
-    return Array.isArray(value)
-        && value.length === length
-        && value.every((revision) =>
-            Boolean(revision)
-            && Number.isSafeInteger(revision.counter)
-            && revision.counter >= 0
-            && typeof revision.deviceId === "string"
-            && revision.deviceId.length > 0
-            && revision.deviceId.length <= 128
-        );
-}
-
-function isAnyRevisionList(value: unknown): value is LiveSyncRevision[] {
-    return Array.isArray(value) && value.length <= 100_000 && isRevisionList(value, value.length);
-}
-
-function isPersistedLiveStatusValues(
-    value: unknown,
-    attendanceLength: number,
-    inspectionLength: number,
-    removedStudentsLength: number,
-): value is LiveStatusValues {
-    if (!value || typeof value !== "object") return false;
-    const values = value as Partial<LiveStatusValues>;
-    return Array.isArray(values.attendance)
-        && values.attendance.length === attendanceLength
-        && values.attendance.every(core.isAttendanceStatus)
-        && Array.isArray(values.inspection)
-        && values.inspection.length === inspectionLength
-        && values.inspection.every((status) =>
-            Object.values(core.InspectionStatus).includes(status)
-        )
-        && Array.isArray(values.removedStudents)
-        && values.removedStudents.length === removedStudentsLength
-        && values.removedStudents.every((removed) => typeof removed === "boolean");
-}
-
-function readPersistedLiveRevisions(
-    key: string,
-    values: LiveStatusValues,
-    preserveRestrictedRevisions: boolean,
-): PersistedLiveRevisions | null {
-    const raw = localStorage.getItem(key);
-    if (!raw) return null;
-    try {
-        const saved: unknown = JSON.parse(raw);
-        if (saved && typeof saved === "object") {
-            const state = saved as Partial<PersistedLiveRevisions>;
-            const attendance = state.attendance;
-            const inspection = state.inspection;
-            const removedStudents = state.removedStudents;
-            const hasNoRestrictedRevisionHistory = Array.isArray(attendance)
-                && attendance.length === 0
-                && Array.isArray(removedStudents)
-                && removedStudents.length === 0;
-            if (state.v !== 1 || !Number.isSafeInteger(state.counter) || (state.counter as number) < 0) {
-                localStorage.removeItem(key);
-                core.showErrorPopup("Saved live-sync revisions were invalid and have been cleared.");
-                return null;
-            }
-            if (preserveRestrictedRevisions) {
-                if (!isAnyRevisionList(attendance) || !isAnyRevisionList(removedStudents)) {
-                    localStorage.removeItem(key);
-                    core.showErrorPopup("Saved live-sync revisions were invalid and have been cleared.");
-                    return null;
-                }
-            } else if (!hasNoRestrictedRevisionHistory
-                && (!isRevisionList(attendance, values.attendance.length)
-                    || !isRevisionList(removedStudents, values.removedStudents.length))) {
-                localStorage.removeItem(key);
-                core.showErrorPopup("Saved live-sync revisions no longer match this event and have been cleared.");
-                return null;
-            }
-            if (!isRevisionList(inspection, values.inspection.length)) {
-                localStorage.removeItem(key);
-                core.showErrorPopup("Saved live-sync revisions no longer match this event and have been cleared.");
-                return null;
-            }
-            if (!isPersistedLiveStatusValues(
-                state.values,
-                hasNoRestrictedRevisionHistory ? 0 : attendance.length,
-                inspection.length,
-                hasNoRestrictedRevisionHistory ? 0 : removedStudents.length,
-            )) {
-                localStorage.removeItem(key);
-                core.showErrorPopup("Saved live-sync revision state was invalid and has been cleared.");
-                return null;
-            }
-            return {
-                v: 1,
-                counter: state.counter as number,
-                attendance: hasNoRestrictedRevisionHistory
-                    ? values.attendance.map(() => ({ counter: 0, deviceId: core.state.deviceId }))
-                    : attendance,
-                inspection,
-                removedStudents: hasNoRestrictedRevisionHistory
-                    ? values.removedStudents.map(() => ({ counter: 0, deviceId: core.state.deviceId }))
-                    : removedStudents,
-                values: hasNoRestrictedRevisionHistory
-                    ? {
-                        attendance: [...values.attendance],
-                        inspection: [...state.values.inspection],
-                        removedStudents: [...values.removedStudents],
-                    }
-                    : state.values,
-            };
-        }
-    } catch (revisionError) {
-        localStorage.removeItem(key);
-        core.showErrorPopup(
-            `Saved live-sync revisions could not be read: ${revisionError instanceof Error ? revisionError.message : String(revisionError)
-            }`,
-        );
-        return null;
-    }
-    localStorage.removeItem(key);
-    core.showErrorPopup("Saved live-sync revisions were invalid and have been cleared.");
-    return null;
-}
-
-function persistLiveRevisions(): void {
-    if (!liveRevisionEventId) return;
-    const currentValues = currentLiveStatusValues();
-    const values: LiveStatusValues = {
-        attendance: currentValues.attendance.length === liveAttendanceRevisions.length
-            ? currentValues.attendance
-            : livePersistedStatusValues?.attendance || [],
-        inspection: currentValues.inspection,
-        removedStudents: currentValues.removedStudents.length === liveRemovedStudentRevisions.length
-            ? currentValues.removedStudents
-            : livePersistedStatusValues?.removedStudents || [],
-    };
-    const state: PersistedLiveRevisions = {
-        v: 1,
-        counter: liveRevisionCounter,
-        attendance: liveAttendanceRevisions,
-        inspection: liveInspectionRevisions,
-        removedStudents: liveRemovedStudentRevisions,
-        values,
-    };
-    localStorage.setItem(`vex-live-sync-revisions-v1:${liveRevisionEventId}`, JSON.stringify(state));
-    livePersistedStatusValues = {
-        attendance: [...values.attendance],
-        inspection: [...values.inspection],
-        removedStudents: [...values.removedStudents],
-    };
-}
-
-function setObservedLiveStatusValues(values: LiveStatusValues = currentLiveStatusValues()): void {
-    observedLiveStatusState = {
-        attendance: [...values.attendance],
-        inspection: [...values.inspection],
-        removedStudents: [...values.removedStudents],
-    };
-}
-
-function syncLiveRevisionState(): void {
-    const eventId = core.state.eventId;
-    if (!eventId) return;
-    const values = currentLiveStatusValues();
-    const key = `vex-live-sync-revisions-v1:${eventId}`;
-    const preserveRestrictedRevisions = core.state.accessLevel === "permissive";
-    if (liveRevisionEventId !== eventId
-        || (!preserveRestrictedRevisions && liveAttendanceRevisions.length !== values.attendance.length)
-        || liveInspectionRevisions.length !== values.inspection.length
-        || (!preserveRestrictedRevisions && liveRemovedStudentRevisions.length !== values.removedStudents.length)) {
-        const stored = readPersistedLiveRevisions(key, values, preserveRestrictedRevisions);
-        liveRevisionEventId = eventId;
-        liveRevisionCounter = stored?.counter || 0;
-        liveAttendanceRevisions = stored?.attendance || values.attendance.map(() => ({
-            counter: 0,
-            deviceId: core.state.deviceId,
-        }));
-        liveInspectionRevisions = stored?.inspection || values.inspection.map(() => ({
-            counter: 0,
-            deviceId: core.state.deviceId,
-        }));
-        liveRemovedStudentRevisions = stored?.removedStudents || values.removedStudents.map(() => ({
-            counter: 0,
-            deviceId: core.state.deviceId,
-        }));
-        livePersistedStatusValues = stored?.values || {
-            attendance: [...values.attendance],
-            inspection: [...values.inspection],
-            removedStudents: [...values.removedStudents],
-        };
-        [
-            ...liveAttendanceRevisions,
-            ...liveInspectionRevisions,
-            ...liveRemovedStudentRevisions,
-        ].forEach((revision) => {
-            liveRevisionCounter = Math.max(liveRevisionCounter, revision.counter);
-        });
-        setObservedLiveStatusValues(
-            stored && !preserveRestrictedRevisions ? stored.values : values,
-        );
-        persistLiveRevisions();
-    }
-    if (!observedLiveStatusState) {
-        setObservedLiveStatusValues(values);
-        return;
-    }
-    if (observedLiveStatusState.attendance.length !== values.attendance.length
-        || observedLiveStatusState.removedStudents.length !== values.removedStudents.length) {
-        setObservedLiveStatusValues(values);
-        return;
-    }
-    const update = <T>(current: T[], observed: T[], revisions: LiveSyncRevision[]): boolean => {
-        let changed = false;
-        current.forEach((value, index) => {
-            if (value === observed[index]) return;
-            if (liveRevisionCounter >= Number.MAX_SAFE_INTEGER) {
-                throw new Error("Live-sync revision counter is exhausted.");
-            }
-            liveRevisionCounter += 1;
-            revisions[index] = { counter: liveRevisionCounter, deviceId: core.state.deviceId };
-            observed[index] = value;
-            changed = true;
-        });
-        return changed;
-    };
-    const attendanceChanged = preserveRestrictedRevisions
-        ? false
-        : update(values.attendance, observedLiveStatusState.attendance, liveAttendanceRevisions);
-    const inspectionChanged = update(
-        values.inspection,
-        observedLiveStatusState.inspection,
-        liveInspectionRevisions,
-    );
-    const removedStudentsChanged = preserveRestrictedRevisions
-        ? false
-        : update(
-            values.removedStudents,
-            observedLiveStatusState.removedStudents,
-            liveRemovedStudentRevisions,
-        );
-    const changed = attendanceChanged || inspectionChanged || removedStudentsChanged;
-    if (changed) persistLiveRevisions();
 }
 
 function renderLiveHostPeers(): void {
@@ -1268,18 +993,18 @@ async function createPeerSnapshot(
 }
 
 function addLiveSnapshotMetadata(raw: string, sequence: number): string {
-    syncLiveRevisionState();
+    liveRevisionStore.synchronize();
     const snapshot = JSON.parse(raw) as core.SyncPayload;
     const revisions: LiveSyncStatusRevisions = snapshot.m === "permissive"
         ? {
             attendance: [],
-            inspection: liveInspectionRevisions,
+            inspection: liveRevisionStore.statusRevisions.inspection,
             removedStudents: [],
         }
         : {
-            attendance: liveAttendanceRevisions,
-            inspection: liveInspectionRevisions,
-            removedStudents: liveRemovedStudentRevisions,
+            attendance: liveRevisionStore.statusRevisions.attendance,
+            inspection: liveRevisionStore.statusRevisions.inspection,
+            removedStudents: liveRevisionStore.statusRevisions.removedStudents,
         };
     const live: LiveSyncMetadata = {
         sequence,
@@ -2561,7 +2286,7 @@ async function applyLiveSnapshot(
     }
     const sourceDevice = payload.d;
     const incomingRevisions = getSnapshotRevisions(payload);
-    syncLiveRevisionState();
+    liveRevisionStore.synchronize();
     if (payload.h !== await core.getDatasetHash()) {
         throw new Error("The live sync data.csv fingerprint does not match this device.");
     }
@@ -2590,7 +2315,7 @@ async function applyLiveSnapshot(
         const local = core.getAttendanceStatus(record);
         const incomingRevision = incomingRevisions.attendance[index];
         if (!incomingRevision) throw new Error("This live sync contains invalid attendance revisions.");
-        if (compareLiveSyncRevisions(incomingRevision, liveAttendanceRevisions[index]) <= 0) return;
+        if (compareLiveSyncRevisions(incomingRevision, liveRevisionStore.getRevision("attendance", index)) <= 0) return;
         if (initialGuest && local !== incoming) {
             overridden.push(`${record.name}: ${local} -> ${incoming}`);
             return;
@@ -2598,13 +2323,12 @@ async function applyLiveSnapshot(
         if (local !== incoming) {
             overridden.push(`${record.name}: ${local} -> ${incoming}`);
         }
-        liveAttendanceRevisions[index] = incomingRevision;
-        liveRevisionCounter = Math.max(liveRevisionCounter, incomingRevision.counter);
+        liveRevisionStore.acceptIncomingRevision("attendance", index, incomingRevision);
         core.setAttendanceStatus(record, incoming, "live-sync", sourceDevice);
     });
 
-    setObservedLiveStatusValues();
-    persistLiveRevisions();
+    liveRevisionStore.markObserved();
+    liveRevisionStore.persist();
     core.saveAttendance();
     core.renderPreservingScrollCallback();
 
@@ -2674,15 +2398,15 @@ async function applySyncPayload(
         const source = live ? "live-sync" : "qr-sync";
         if (live) {
             const incomingRevisions = getSnapshotRevisions(payload);
-            syncLiveRevisionState();
+            liveRevisionStore.synchronize();
             applyRevisionAwareInspectionStatuses(
                 payload.i,
                 incomingRevisions.inspection,
                 liveInitial,
                 payload.d,
             );
-            setObservedLiveStatusValues();
-            persistLiveRevisions();
+            liveRevisionStore.markObserved();
+            liveRevisionStore.persist();
         } else {
             applyInspectionStatuses(payload.i, source, payload.d, liveInitial);
         }
