@@ -1,4 +1,5 @@
 import {
+    isValidServerInviteSecret,
     parsePairingCode,
     serverInviteLifetimeMs,
     serverSignalProtocolVersion,
@@ -95,7 +96,7 @@ export class ServerMediatedRelaySession {
 
     async registerInvite(socket: RelaySocket, secret: string): Promise<void> {
         this.ensureHost(socket);
-        if (!/^[A-Z0-9]{5}$/.test(secret)) {
+        if (!isValidServerInviteSecret(secret)) {
             throw new ServerProtocolError("The host registered an invalid invite.");
         }
         const key = await this.inviteKeyPromise;

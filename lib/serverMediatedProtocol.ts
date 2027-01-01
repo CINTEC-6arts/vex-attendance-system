@@ -6,19 +6,26 @@ export const serverHostOrigin = `http://127.0.0.1:${serverHostPort}`;
 export const serverDevelopmentOrigin = "http://127.0.0.1:5500";
 export const serverDiscoveryMarker = "vex-live-session/v1";
 export const serverInviteLifetimeMs = 30 * 60 * 1000;
-export const serverSignalProtocolVersion = 1;
+export const serverSignalProtocolVersion = 2;
 export const maxServerSignalLength = 64 * 1024;
-export const serverInviteSecretLength = 5;
 
-const inviteAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-const pairingCodeAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789~!@#$%^&*=+<>?-";
-const pairingCodePattern = /^[A-Z0-9~!@#$%^&*=+<>?\-]{6}$/;
-const inviteSecretPattern = /^[A-Z0-9]{5}$/;
-const inviteSecretValueCount = 36n ** BigInt(serverInviteSecretLength);
+export const pairingCodeAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789~!@#$%^&*=+<>?-";
+const pairingCodeSymbols = validatePairingCodeAlphabet(pairingCodeAlphabet);
+const pairingCodeSymbolIndexes = new Map(pairingCodeSymbols.map((symbol, index) => [symbol, index]));
+const inviteSecretAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const pairingCodeLength = 6;
 const pairingCodeLocatorStates = 2n ** 8n;
+const pairingCodeCapacity = BigInt(pairingCodeSymbols.length) ** BigInt(pairingCodeLength);
+// Leave fewer than one locator's worth of codewords unused.
+const inviteSecretValueCount = pairingCodeCapacity / pairingCodeLocatorStates;
+if (inviteSecretValueCount === 0n) {
+    throw new Error("The pairing-code alphabet is too small to encode the discovery locator.");
+}
+export const serverInviteSecretLength = (inviteSecretValueCount - 1n).toString(36).length;
 const pairingCodeStateCount = inviteSecretValueCount * pairingCodeLocatorStates;
-const pairingCodeMixMultiplier = 12_345_678_907n;
+const pairingCodeMixMultiplier = findCoprimeMultiplier(pairingCodeStateCount);
 const pairingCodeMixInverse = modularInverse(pairingCodeMixMultiplier, pairingCodeStateCount);
+type ServerSignalProtocolVersion = typeof serverSignalProtocolVersion;
 
 export type PairingCode = {
     locator: string;
@@ -34,48 +41,45 @@ export type ServerDiscoveryRecord = {
 };
 
 export type HostToServerMessage =
-    | { v: 1; type: "host-auth"; ticket: string }
-    | { v: 1; type: "register-invite"; secret: string }
-    | { v: 1; type: "offer"; guestId: string; signal: string }
-    | { v: 1; type: "peer-connected"; guestId: string }
-    | { v: 1; type: "cancel-guest"; guestId: string };
+    | { v: ServerSignalProtocolVersion; type: "host-auth"; ticket: string }
+    | { v: ServerSignalProtocolVersion; type: "register-invite"; secret: string }
+    | { v: ServerSignalProtocolVersion; type: "offer"; guestId: string; signal: string }
+    | { v: ServerSignalProtocolVersion; type: "peer-connected"; guestId: string }
+    | { v: ServerSignalProtocolVersion; type: "cancel-guest"; guestId: string };
 
 export type GuestToServerMessage =
-    | { v: 1; type: "guest-auth"; code: string }
-    | { v: 1; type: "answer"; guestId: string; signal: string }
-    | { v: 1; type: "abort"; guestId: string };
+    | { v: ServerSignalProtocolVersion; type: "guest-auth"; code: string }
+    | { v: ServerSignalProtocolVersion; type: "answer"; guestId: string; signal: string }
+    | { v: ServerSignalProtocolVersion; type: "abort"; guestId: string };
 
 export type ServerToClientMessage =
-    | { v: 1; type: "host-ready"; discoverySha: string; expiresAt: string }
-    | { v: 1; type: "invite-registered"; expiresAt: string }
-    | { v: 1; type: "authenticated"; guestId: string }
-    | { v: 1; type: "guest-joined"; guestId: string }
-    | { v: 1; type: "guest-left"; guestId: string }
-    | { v: 1; type: "offer"; signal: string }
-    | { v: 1; type: "answer"; guestId: string; signal: string }
-    | { v: 1; type: "connected" }
-    | { v: 1; type: "error"; message: string };
+    | { v: ServerSignalProtocolVersion; type: "host-ready"; discoverySha: string; expiresAt: string }
+    | { v: ServerSignalProtocolVersion; type: "invite-registered"; expiresAt: string }
+    | { v: ServerSignalProtocolVersion; type: "authenticated"; guestId: string }
+    | { v: ServerSignalProtocolVersion; type: "guest-joined"; guestId: string }
+    | { v: ServerSignalProtocolVersion; type: "guest-left"; guestId: string }
+    | { v: ServerSignalProtocolVersion; type: "offer"; signal: string }
+    | { v: ServerSignalProtocolVersion; type: "answer"; guestId: string; signal: string }
+    | { v: ServerSignalProtocolVersion; type: "connected" }
+    | { v: ServerSignalProtocolVersion; type: "error"; message: string };
 
 export function generateInviteSecret(): string {
-    let secret = "";
-    const limit = Math.floor(256 / inviteAlphabet.length) * inviteAlphabet.length;
-    while (secret.length < serverInviteSecretLength) {
-        const bytes = crypto.getRandomValues(new Uint8Array(serverInviteSecretLength));
-        for (const byte of bytes) {
-            if (byte >= limit) continue;
-            secret += inviteAlphabet[byte % inviteAlphabet.length];
-            if (secret.length === serverInviteSecretLength) break;
-        }
-    }
-    return secret;
+    return encodeInviteSecret(randomBigIntBelow(inviteSecretValueCount));
+}
+
+export function isValidServerInviteSecret(secret: string): boolean {
+    if (secret.length !== serverInviteSecretLength) return false;
+    const secretValue = decodeInviteSecret(secret);
+    return secretValue !== null && secretValue < inviteSecretValueCount;
 }
 
 export function formatPairingCode(discoverySha: string, secret: string): string {
-    if (!/^[a-f0-9]{40}$/i.test(discoverySha) || !inviteSecretPattern.test(secret)) {
+    if (!/^[a-f0-9]{40}$/i.test(discoverySha) || !isValidServerInviteSecret(secret)) {
         throw new Error("The server pairing code could not be created.");
     }
     const locator = BigInt(Number.parseInt(discoverySha.slice(0, 2), 16));
-    const secretValue = BigInt(Number.parseInt(secret, 36));
+    const secretValue = decodeInviteSecret(secret);
+    if (secretValue === null) throw new Error("The server pairing code could not be created.");
     const packedValue = secretValue * pairingCodeLocatorStates + locator;
     // The reversible permutation diffuses locator changes across the displayed digits.
     const mixedValue = packedValue * pairingCodeMixMultiplier % pairingCodeStateCount;
@@ -84,20 +88,22 @@ export function formatPairingCode(discoverySha: string, secret: string): string 
 
 export function parsePairingCode(value: string): PairingCode {
     const normalized = value.replace(/\s/g, "").toUpperCase();
-    if (!pairingCodePattern.test(normalized)) {
+    if (normalized.length !== pairingCodeLength
+        || [...normalized].some((character) => !pairingCodeSymbolIndexes.has(character))) {
         throw new Error("Enter the six-character server pairing code.");
     }
     let mixedValue = 0n;
     for (const character of normalized) {
-        const digit = pairingCodeAlphabet.indexOf(character);
-        mixedValue = mixedValue * BigInt(pairingCodeAlphabet.length) + BigInt(digit);
+        const digit = pairingCodeSymbolIndexes.get(character);
+        if (digit === undefined) throw new Error("Enter the six-character server pairing code.");
+        mixedValue = mixedValue * BigInt(pairingCodeSymbols.length) + BigInt(digit);
     }
     if (mixedValue >= pairingCodeStateCount) {
         throw new Error("Enter the six-character server pairing code.");
     }
     const packedValue = mixedValue * pairingCodeMixInverse % pairingCodeStateCount;
     const locator = Number(packedValue % pairingCodeLocatorStates).toString(16).padStart(2, "0").toUpperCase();
-    const secret = Number(packedValue / pairingCodeLocatorStates).toString(36).toUpperCase().padStart(serverInviteSecretLength, "0");
+    const secret = encodeInviteSecret(packedValue / pairingCodeLocatorStates);
     return {
         locator,
         secret,
@@ -106,15 +112,69 @@ export function parsePairingCode(value: string): PairingCode {
 }
 
 function encodePairingCodeValue(value: bigint): string {
-    const characters = Array.from({ length: 6 }, () => pairingCodeAlphabet[0]);
+    const characters = Array.from({ length: pairingCodeLength }, () => pairingCodeSymbols[0]);
     let remaining = value;
     for (let index = characters.length - 1; index >= 0; index -= 1) {
-        const digit = Number(remaining % BigInt(pairingCodeAlphabet.length));
-        characters[index] = pairingCodeAlphabet[digit];
-        remaining /= BigInt(pairingCodeAlphabet.length);
+        const digit = Number(remaining % BigInt(pairingCodeSymbols.length));
+        characters[index] = pairingCodeSymbols[digit];
+        remaining /= BigInt(pairingCodeSymbols.length);
     }
     if (remaining !== 0n) throw new Error("The server pairing code could not be created.");
     return characters.join("");
+}
+
+function encodeInviteSecret(value: bigint): string {
+    return value.toString(36).toUpperCase().padStart(serverInviteSecretLength, "0");
+}
+
+function decodeInviteSecret(secret: string): bigint | null {
+    let value = 0n;
+    for (const character of secret) {
+        const digit = inviteSecretAlphabet.indexOf(character);
+        if (digit < 0) return null;
+        value = value * 36n + BigInt(digit);
+    }
+    return value;
+}
+
+function randomBigIntBelow(maxExclusive: bigint): bigint {
+    const bitLength = (maxExclusive - 1n).toString(2).length;
+    const mask = (1n << BigInt(bitLength)) - 1n;
+    const byteLength = Math.ceil(bitLength / 8);
+    while (true) {
+        const bytes = crypto.getRandomValues(new Uint8Array(byteLength));
+        let candidate = 0n;
+        for (const byte of bytes) candidate = (candidate << 8n) | BigInt(byte);
+        candidate &= mask;
+        if (candidate < maxExclusive) return candidate;
+    }
+}
+
+function validatePairingCodeAlphabet(alphabet: string): string[] {
+    const symbols = [...alphabet];
+    if (symbols.length < 3
+        || symbols.length !== alphabet.length
+        || new Set(symbols).size !== symbols.length
+        || symbols.some((symbol) => !/^[!-~]$/.test(symbol) || symbol.toUpperCase() !== symbol)) {
+        throw new Error("The pairing-code alphabet must contain at least three unique uppercase printable ASCII characters.");
+    }
+    return symbols;
+}
+
+function findCoprimeMultiplier(modulus: bigint): bigint {
+    let candidate = 12_345_678_907n % modulus;
+    if (candidate < 2n) candidate = 2n;
+    while (greatestCommonDivisor(candidate, modulus) !== 1n) {
+        candidate = candidate + 1n === modulus ? 1n : candidate + 1n;
+    }
+    return candidate;
+}
+
+function greatestCommonDivisor(left: bigint, right: bigint): bigint {
+    while (right !== 0n) {
+        [left, right] = [right, left % right];
+    }
+    return left;
 }
 
 function modularInverse(value: bigint, modulus: bigint): bigint {
@@ -219,30 +279,30 @@ export function parseServerMediatedMessage(raw: string): ServerToClientMessage {
     switch (value.type) {
         case "host-ready":
             if (isSha(value.discoverySha) && isIsoDate(value.expiresAt)) {
-                return { v: 1, type: value.type, discoverySha: value.discoverySha, expiresAt: value.expiresAt };
+                return { v: serverSignalProtocolVersion, type: value.type, discoverySha: value.discoverySha, expiresAt: value.expiresAt };
             }
             break;
         case "invite-registered":
-            if (isIsoDate(value.expiresAt)) return { v: 1, type: value.type, expiresAt: value.expiresAt };
+            if (isIsoDate(value.expiresAt)) return { v: serverSignalProtocolVersion, type: value.type, expiresAt: value.expiresAt };
             break;
         case "authenticated":
         case "guest-joined":
         case "guest-left":
-            if (isGuestId(value.guestId)) return { v: 1, type: value.type, guestId: value.guestId };
+            if (isGuestId(value.guestId)) return { v: serverSignalProtocolVersion, type: value.type, guestId: value.guestId };
             break;
         case "offer":
-            if (isSignal(value.signal)) return { v: 1, type: value.type, signal: value.signal };
+            if (isSignal(value.signal)) return { v: serverSignalProtocolVersion, type: value.type, signal: value.signal };
             break;
         case "answer":
             if (isGuestId(value.guestId) && isSignal(value.signal)) {
-                return { v: 1, type: value.type, guestId: value.guestId, signal: value.signal };
+                return { v: serverSignalProtocolVersion, type: value.type, guestId: value.guestId, signal: value.signal };
             }
             break;
         case "connected":
-            return { v: 1, type: value.type };
+            return { v: serverSignalProtocolVersion, type: value.type };
         case "error":
             if (typeof value.message === "string" && value.message.length <= 256) {
-                return { v: 1, type: value.type, message: value.message };
+                return { v: serverSignalProtocolVersion, type: value.type, message: value.message };
             }
             break;
     }
@@ -254,19 +314,19 @@ export function parseHostToServerMessage(raw: string): HostToServerMessage {
     if (value.type === "host-auth"
         && typeof value.ticket === "string"
         && /^[A-Za-z0-9_-]{43}$/.test(value.ticket)) {
-        return { v: 1, type: value.type, ticket: value.ticket };
+        return { v: serverSignalProtocolVersion, type: value.type, ticket: value.ticket };
     }
     if (value.type === "register-invite"
         && typeof value.secret === "string"
-        && inviteSecretPattern.test(value.secret)) {
-        return { v: 1, type: value.type, secret: value.secret };
+        && isValidServerInviteSecret(value.secret)) {
+        return { v: serverSignalProtocolVersion, type: value.type, secret: value.secret };
     }
     if (value.type === "offer" && isGuestId(value.guestId) && isSignal(value.signal)) {
-        return { v: 1, type: value.type, guestId: value.guestId, signal: value.signal };
+        return { v: serverSignalProtocolVersion, type: value.type, guestId: value.guestId, signal: value.signal };
     }
     if ((value.type === "peer-connected" || value.type === "cancel-guest")
         && isGuestId(value.guestId)) {
-        return { v: 1, type: value.type, guestId: value.guestId };
+        return { v: serverSignalProtocolVersion, type: value.type, guestId: value.guestId };
     }
     throw new Error("The host sent an invalid signalling message.");
 }
@@ -274,13 +334,13 @@ export function parseHostToServerMessage(raw: string): HostToServerMessage {
 export function parseGuestToServerMessage(raw: string): GuestToServerMessage {
     const value = parseClientMessage(raw);
     if (value.type === "guest-auth" && typeof value.code === "string" && value.code.length <= 16) {
-        return { v: 1, type: value.type, code: value.code };
+        return { v: serverSignalProtocolVersion, type: value.type, code: value.code };
     }
     if (value.type === "answer" && isGuestId(value.guestId) && isSignal(value.signal)) {
-        return { v: 1, type: value.type, guestId: value.guestId, signal: value.signal };
+        return { v: serverSignalProtocolVersion, type: value.type, guestId: value.guestId, signal: value.signal };
     }
     if (value.type === "abort" && isGuestId(value.guestId)) {
-        return { v: 1, type: value.type, guestId: value.guestId };
+        return { v: serverSignalProtocolVersion, type: value.type, guestId: value.guestId };
     }
     throw new Error("The guest sent an invalid signalling message.");
 }

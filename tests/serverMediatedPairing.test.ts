@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import {
     createDiscoveryCommitMessage,
+    pairingCodeAlphabet,
     serverHostOrigin,
     serverHostPort,
+    serverSignalProtocolVersion,
 } from "#lib/serverMediatedProtocol";
 import { createServerMediatedPairing } from "#src/sync/live/serverMediatedPairing";
 
@@ -18,19 +20,19 @@ class FakeWebSocket extends EventTarget {
         queueMicrotask(() => {
             if (message.type === "host-auth") {
                 this.emit({
-                    v: 1,
+                    v: serverSignalProtocolVersion,
                     type: "host-ready",
                     discoverySha,
                     expiresAt: new Date(Date.now() + 60_000).toISOString(),
                 });
             } else if (message.type === "register-invite") {
                 this.emit({
-                    v: 1,
+                    v: serverSignalProtocolVersion,
                     type: "invite-registered",
                     expiresAt: new Date(Date.now() + 60_000).toISOString(),
                 });
             } else if (message.type === "guest-auth") {
-                this.emit({ v: 1, type: "authenticated", guestId: crypto.randomUUID() });
+                this.emit({ v: serverSignalProtocolVersion, type: "authenticated", guestId: crypto.randomUUID() });
             }
         });
     }
@@ -125,12 +127,13 @@ test("host and guest pairing relay offers and answers over their signalling sock
         expect(requestedUrls).toContain(new URL("/api/host/claim", serverHostOrigin).toString());
         expect(socketUrls[0]).toBe(`ws://127.0.0.1:${serverHostPort}/ws/host`);
         const guestId = crypto.randomUUID();
-        hostSocket.emit({ v: 1, type: "guest-joined", guestId });
+        hostSocket.emit({ v: serverSignalProtocolVersion, type: "guest-joined", guestId });
         await tick();
-        hostSocket.emit({ v: 1, type: "answer", guestId, signal: "encoded-answer" });
+        hostSocket.emit({ v: serverSignalProtocolVersion, type: "answer", guestId, signal: "encoded-answer" });
         await tick();
 
-        expect(code).toMatch(/^[A-Z0-9~!@#$%^&*=+<>?\-]{6}$/);
+        expect(code).toHaveLength(6);
+        expect([...code].every((character) => pairingCodeAlphabet.includes(character))).toBe(true);
         expect(hostSocket.sent.some((message) => message.type === "offer" && message.signal === "encoded-offer")).toBe(true);
         expect(acceptedAnswer).toBe("encoded-answer");
         pairing.stop();
@@ -139,7 +142,7 @@ test("host and guest pairing relay offers and answers over their signalling sock
         await pairing.join(code);
         const guestSocket = sockets[1];
         if (!guestSocket) throw new Error("Guest signalling socket was not created.");
-        guestSocket.emit({ v: 1, type: "offer", signal: "encoded-offer" });
+        guestSocket.emit({ v: serverSignalProtocolVersion, type: "offer", signal: "encoded-offer" });
         await tick();
 
         expect(receivedOffer).toBe("encoded-offer");

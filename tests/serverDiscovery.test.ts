@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { formatPairingCode } from "#lib/serverMediatedProtocol";
+import { formatPairingCode, serverInviteSecretLength } from "#lib/serverMediatedProtocol";
 import { resolveServerDiscoveryRecord } from "#src/sync/live/serverDiscovery";
 
 const discoverySha = "ab1234567890abcdef1234567890abcdef123456";
+const secret = "0".repeat(serverInviteSecretLength);
 const activeCommit = {
     sha: discoverySha,
     commit: {
@@ -38,7 +39,7 @@ test("discovery selects the newest active commit matching the pairing-code locat
         activeCommit,
     ])));
 
-    const code = formatPairingCode(discoverySha, "A1B2C");
+    const code = formatPairingCode(discoverySha, secret);
     const result = await resolveServerDiscoveryRecord(`${code.slice(0, 3)} ${code.slice(3)}`, fetcher, Date.parse("2026-01-01T00:01:00.000Z"));
 
     expect(result.code).toBe(code);
@@ -48,6 +49,6 @@ test("discovery selects the newest active commit matching the pairing-code locat
 test("discovery reports an active API failure instead of treating it as a missing code", async () => {
     const fetcher = createFetcher(new Response("unavailable", { status: 503 }));
 
-    await expect(resolveServerDiscoveryRecord(formatPairingCode(discoverySha, "A1B2C"), fetcher))
+    await expect(resolveServerDiscoveryRecord(formatPairingCode(discoverySha, secret), fetcher))
         .rejects.toThrow("Could not look up the server pairing code (503).");
 });

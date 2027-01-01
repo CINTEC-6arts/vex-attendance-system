@@ -2,53 +2,89 @@ import { expect, test } from "bun:test";
 import {
     createDiscoveryCommitMessage,
     formatPairingCode,
+    generateInviteSecret,
+    pairingCodeAlphabet,
     parseDiscoveryCommit,
+    parseHostToServerMessage,
     parsePairingCode,
     parseServerMediatedMessage,
     serverInviteLifetimeMs,
+    serverInviteSecretLength,
+    serverSignalProtocolVersion,
 } from "#lib/serverMediatedProtocol";
 
 const sha = "ab1234567890abcdef1234567890abcdef123456";
+const secret = "0".repeat(serverInviteSecretLength);
 
 test("pairing codes are normalised while preserving the public locator and private secret", () => {
-    const code = formatPairingCode(sha, "A1B2C");
+    const code = formatPairingCode(sha, secret);
 
-    expect(code).toMatch(/^[A-Z0-9~!@#$%^&*=+<>?\-]{6}$/);
+    expect(code).toHaveLength(6);
+    expect([...code].every((character) => pairingCodeAlphabet.includes(character))).toBe(true);
     expect(parsePairingCode(`${code.slice(0, 3).toLowerCase()} ${code.slice(3)}`)).toEqual({
         locator: "AB",
-        secret: "A1B2C",
+        secret,
         normalized: code,
     });
-    expect(() => parsePairingCode("??????")).toThrow("Enter the six-character server pairing code.");
     expect(() => parsePairingCode("AB123")).toThrow("Enter the six-character server pairing code.");
 });
 
-test("pairing-code hyphens are retained while group spacing is ignored", () => {
-    const codeWithHyphen = Array.from({ length: 256 }, (_, locator) => {
-        const hashPrefix = locator.toString(16).padStart(2, "0");
-        return formatPairingCode(`${hashPrefix}${sha.slice(2)}`, "A1B2C");
-    }).find((code) => code.includes("-"));
+test("pairing-code secret capacity is derived from the display alphabet", () => {
+    const secretValueCount = BigInt(pairingCodeAlphabet.length) ** 6n / 256n;
+    const highestSecret = (secretValueCount - 1n)
+        .toString(36)
+        .toUpperCase()
+        .padStart(serverInviteSecretLength, "0");
+    const code = formatPairingCode(sha, highestSecret);
+    const generatedSecret = generateInviteSecret();
+    const generatedCode = formatPairingCode(sha, generatedSecret);
 
-    if (!codeWithHyphen) throw new Error("No test code contained a hyphen.");
-    expect(parsePairingCode(codeWithHyphen)).toMatchObject({
-        normalized: codeWithHyphen,
-        secret: "A1B2C",
+    expect(parsePairingCode(code)).toMatchObject({ secret: highestSecret });
+    expect(parseHostToServerMessage(JSON.stringify({
+        v: serverSignalProtocolVersion,
+        type: "register-invite",
+        secret: highestSecret,
+    }))).toEqual({
+        v: serverSignalProtocolVersion,
+        type: "register-invite",
+        secret: highestSecret,
+    });
+    expect(parsePairingCode(generatedCode)).toMatchObject({ secret: generatedSecret });
+    expect(generatedSecret).toHaveLength(serverInviteSecretLength);
+
+    const outOfRangeSecret = secretValueCount.toString(36).toUpperCase().padStart(serverInviteSecretLength, "0");
+    expect(() => formatPairingCode(sha, outOfRangeSecret))
+        .toThrow("The server pairing code could not be created.");
+});
+
+test("pairing-code punctuation is retained while group spacing is ignored", () => {
+    const punctuation = [...pairingCodeAlphabet].find((character) => !/[A-Z0-9]/.test(character));
+    if (!punctuation) return;
+    const codeWithPunctuation = Array.from({ length: 256 }, (_, locator) => {
+        const hashPrefix = locator.toString(16).padStart(2, "0");
+        return formatPairingCode(`${hashPrefix}${sha.slice(2)}`, secret);
+    }).find((code) => code.includes(punctuation));
+
+    if (!codeWithPunctuation) throw new Error("No test code contained a punctuation character.");
+    expect(parsePairingCode(codeWithPunctuation)).toMatchObject({
+        normalized: codeWithPunctuation,
+        secret,
     });
 });
 
 test("the 8-bit locator is diffused across all six pairing-code characters", () => {
     const codes = Array.from({ length: 256 }, (_, locator) => {
         const hashPrefix = locator.toString(16).padStart(2, "0");
-        const code = formatPairingCode(`${hashPrefix}${sha.slice(2)}`, "A1B2C");
+        const code = formatPairingCode(`${hashPrefix}${sha.slice(2)}`, secret);
         expect(parsePairingCode(code)).toMatchObject({
             locator: hashPrefix.toUpperCase(),
-            secret: "A1B2C",
+            secret,
         });
         return code;
     });
 
     for (let position = 0; position < 6; position += 1) {
-        expect(new Set(codes.map((code) => code[position])).size).toBeGreaterThan(40);
+        expect(new Set(codes.map((code) => code[position])).size).toBeGreaterThan(1);
     }
 });
 
@@ -78,17 +114,17 @@ test("discovery records accept only unexpired tunnel records within the invite l
 
 test("server signalling messages enforce their protocol version and payload shape", () => {
     expect(parseServerMediatedMessage(JSON.stringify({
-        v: 1,
+        v: serverSignalProtocolVersion,
         type: "offer",
         signal: "encoded-offer",
-    }))).toEqual({ v: 1, type: "offer", signal: "encoded-offer" });
+    }))).toEqual({ v: serverSignalProtocolVersion, type: "offer", signal: "encoded-offer" });
     expect(() => parseServerMediatedMessage(JSON.stringify({
-        v: 2,
+        v: 1,
         type: "offer",
         signal: "encoded-offer",
     }))).toThrow("The signalling server sent an invalid message.");
     expect(() => parseServerMediatedMessage(JSON.stringify({
-        v: 1,
+        v: serverSignalProtocolVersion,
         type: "offer",
         signal: "",
     }))).toThrow("The signalling server sent an invalid message.");

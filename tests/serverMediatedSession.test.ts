@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
-import { formatPairingCode } from "#lib/serverMediatedProtocol";
+import { formatPairingCode, serverInviteSecretLength } from "#lib/serverMediatedProtocol";
 import { ServerMediatedRelaySession, ServerProtocolError, type RelaySocket } from "../server/session";
 
 const discoverySha = "ab1234567890abcdef1234567890abcdef123456";
-const validSecret = "A1B2C";
+const validSecret = "0".repeat(serverInviteSecretLength);
 const validCode = formatPairingCode(discoverySha, validSecret);
-const wrongCode = formatPairingCode(discoverySha, "AAAAA");
+const wrongCode = formatPairingCode(discoverySha, "1".repeat(serverInviteSecretLength));
 
 class FakeRelaySocket implements RelaySocket {
     readyState = 1;
