@@ -39,7 +39,6 @@ type GuestSocketData = {
     authenticationTimer: ReturnType<typeof setTimeout> | null;
 };
 
-log("Starting server-mediated WebRTC live sync.");
 const config = readServerConfig();
 const discovery = new GitDiscoveryRepository({
     repository: serverDiscoveryRepository,
@@ -52,9 +51,7 @@ let tunnel: QuickTunnel | null = null;
 let sessionExpiryTimer: ReturnType<typeof setTimeout> | null = null;
 const guestConnectionAttempts = new Map<string, { startedAt: number; count: number }>();
 
-log(`Host application will listen at ${styleURL(localOrigin(config.hostPort))}.`);
-log(`Guest signalling will listen at ${styleURL(localOrigin(config.guestPort))}.`);
-log(`Discovery target: ${styleHighlight(`${serverDiscoveryRepository}@${serverDiscoveryBranch}`)}.`);
+log(`Starting local server at ${styleURL(localOrigin(config.hostPort))} (host) and ${styleURL(localOrigin(config.guestPort))} (guest signalling)...`);
 
 const hostServer = Bun.serve<HostSocketData>({
     hostname: "127.0.0.1",
@@ -165,8 +162,6 @@ const hostServer = Bun.serve<HostSocketData>({
     },
 });
 
-log(`Host application listener is running at ${styleURL(localOrigin(config.hostPort))}.`);
-
 const guestServer = Bun.serve<GuestSocketData>({
     hostname: "127.0.0.1",
     port: config.guestPort,
@@ -252,8 +247,7 @@ const guestServer = Bun.serve<GuestSocketData>({
     },
 });
 
-log(`Guest signalling listener is running at ${styleURL(localOrigin(config.guestPort))}.`);
-log("Local listeners are ready; the host-claim endpoint will become available after discovery publishing.");
+log(`Local listeners started at ${styleURL(localOrigin(config.hostPort))} (host) and ${styleURL(localOrigin(config.guestPort))} (guest signalling).`);
 
 async function serveApplication(request: Request): Promise<Response> {
     const requestUrl = new URL(request.url);
@@ -335,19 +329,13 @@ function jsonError(error: unknown, headers: Record<string, string> = {}): Respon
 
 async function start(): Promise<void> {
     try {
-        log("Checking the Cloudflare Tunnel installation and starting a Quick Tunnel...");
         tunnel = await startQuickTunnel(`http://127.0.0.1:${config.guestPort}`);
         if (shuttingDown) {
             tunnel.stop();
             tunnel = null;
             return;
         }
-        if (tunnel.healthConfirmed) {
-            log(`Quick Tunnel is reachable at ${styleURL(tunnel.url)}.`);
-        } else {
-            log(`Quick Tunnel URL: ${styleURL(tunnel.url)}. External reachability is still propagating.`);
-        }
-        log("Publishing the discovery record with the configured local Git credentials...");
+        log(`Pushing discovery record to ${styleHighlight(serverDiscoveryRepository)} on branch ${styleHighlight(serverDiscoveryBranch)}...`);
         const session = await discovery.publishSession(tunnel.url);
         if (shuttingDown) {
             tunnel.stop();
@@ -364,15 +352,15 @@ async function start(): Promise<void> {
             () => shutdown("invite expired"),
             Math.max(0, Date.parse(session.expiresAt) - Date.now()),
         );
-        log(`Discovery record published as commit ${styleHighlight(session.sha)}.`);
+        log(`Pushed discovery record: ${styleHighlight(session.sha)}.`);
         log(`Host UI: ${styleURL(localOrigin(config.hostPort))}.`);
         log(`Guest signalling is available through ${styleURL(tunnel.url)}.`);
         log(`Invite expires at local time ${formatLocalTimestamp(session.expiresAt)}.`);
         log(`Session limits: ${config.maxGuests} signalling guests and ${config.maxUnauthenticatedGuests} unauthenticated connections.`);
         log(styleHighlight(
-            tunnel.healthConfirmed
+            tunnel.reachabilityConfirmed
                 ? "Server-mediated live sync is ready for hosting."
-                : "Host session is published; external tunnel reachability is still propagating.",
+                : "Host session is published; tunnel reachability is still propagating.",
         ));
     } catch (error) {
         hostServer.stop(true);
