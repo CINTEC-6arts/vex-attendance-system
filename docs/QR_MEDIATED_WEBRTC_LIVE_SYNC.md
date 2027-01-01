@@ -4,8 +4,8 @@ WebRTC pairing is independent of the selected event and access level. A host
 and guests can establish a direct connection first; event data is exchanged
 only after both devices select compatible data. The existing QR Snapshot Sync
 format remains unchanged. This document describes the current QR/manual-
-signalling implementation; the proposed replacement is documented in
-[Server-mediated WebRTC live sync](./SERVER_MEDIATED_WEBRTC_LIVE_SYNC.md).
+signalling implementation. The proposed additional signalling option is
+documented in [Server-mediated WebRTC live sync](./SERVER_MEDIATED_WEBRTC_LIVE_SYNC.md).
 
 ## Pairing
 

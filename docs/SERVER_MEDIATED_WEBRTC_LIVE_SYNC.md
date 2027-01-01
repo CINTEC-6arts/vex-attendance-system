@@ -2,10 +2,28 @@
 
 **Status: design proposal; not implemented.**
 
-This document describes the proposed replacement for the current
+This document describes a proposed additional signalling option alongside
+both QR Snapshot Sync and the current
 [QR-mediated WebRTC live sync](./QR_MEDIATED_WEBRTC_LIVE_SYNC.md), which
-transfers offers and answers using QR codes or copy-and-paste. The existing
-flow remains unchanged until this protocol is implemented and tested.
+transfers offers and answers using QR codes or copy-and-paste. It does not
+replace either existing option; both remain independently available.
+
+## Coexistence and fallback
+
+The application will retain three distinct sync options:
+
+1. **QR Snapshot Sync** transfers a one-off snapshot and remains available as
+   the snapshot fallback.
+2. **QR-mediated WebRTC live sync** remains the existing real-time option,
+   using QR or copy-and-paste to exchange WebRTC signalling.
+3. **Server-mediated WebRTC live sync** adds typed-code pairing and server-
+   relayed signalling, while reusing the live-sync DataChannel protocol.
+
+When implemented, server-mediated live sync must be added as a separate
+choice; it must not replace or repurpose either existing entry point. A
+failure or unavailable server-mediated connection leaves the other methods
+available for the user to select. Automatic handoff between methods is not
+part of this proposal.
 
 ## Goals and constraints
 
