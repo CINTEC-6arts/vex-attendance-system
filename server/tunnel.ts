@@ -4,6 +4,7 @@ import { log } from "#server/log";
 
 export type QuickTunnel = {
     url: string;
+    healthConfirmed: boolean;
     stop(): void;
 };
 
@@ -17,9 +18,10 @@ export async function startQuickTunnel(
     try {
         const rawUrl = await waitForUrl(tunnel, timeoutMs);
         const url = validateTunnelUrl(rawUrl);
-        await waitForHealth(tunnel, url, fetcher, timeoutMs);
+        const healthConfirmed = await waitForHealth(tunnel, url, fetcher, timeoutMs);
         return {
             url,
+            healthConfirmed,
             stop: () => { tunnel.stop(); },
         };
     } catch (error) {
@@ -63,33 +65,66 @@ async function waitForHealth(
     url: string,
     fetcher: typeof fetch,
     timeoutMs: number,
-): Promise<void> {
+): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
     let lastError: unknown;
     let delay = 500;
     let tunnelExited = false;
+    let dnsReady = false;
+    const hostname = new URL(url).hostname;
     const onExit = (): void => { tunnelExited = true; };
     tunnel.once("exit", onExit);
     try {
         while (Date.now() < deadline && !tunnelExited) {
             try {
-                const response = await fetcher(`${url}/healthz`, {
-                    signal: AbortSignal.timeout(3_000),
-                    cache: "no-store",
-                });
-                if (response.ok && (await response.text()) === "ok") return;
-                lastError = new Error(`Tunnel health endpoint returned ${response.status}.`);
+                if (!dnsReady) {
+                    // Avoid caching NXDOMAIN locally before Cloudflare publishes the new tunnel hostname.
+                    const dnsResponse = await fetcher(
+                        `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(hostname)}&type=A`,
+                        {
+                            headers: { accept: "application/dns-json" },
+                            signal: AbortSignal.timeout(3_000),
+                            cache: "no-store",
+                        },
+                    );
+                    if (!dnsResponse.ok) {
+                        lastError = new Error(`Cloudflare DNS lookup returned ${dnsResponse.status}.`);
+                    } else {
+                        const dnsResult = await dnsResponse.json() as { Answer?: unknown };
+                        const answers = Array.isArray(dnsResult.Answer) ? dnsResult.Answer : [];
+                        dnsReady = answers.some((answer) => (
+                            typeof answer === "object"
+                            && answer !== null
+                            && "type" in answer
+                            && answer.type === 1
+                            && "data" in answer
+                            && typeof answer.data === "string"
+                        ));
+                        if (!dnsReady) {
+                            lastError = new Error("Cloudflare has not published the tunnel hostname to DNS yet.");
+                        }
+                    }
+                }
+
+                if (dnsReady) {
+                    const response = await fetcher(`${url}/healthz`, {
+                        signal: AbortSignal.timeout(3_000),
+                        cache: "no-store",
+                    });
+                    if (response.ok && (await response.text()) === "ok") return true;
+                    lastError = new Error(`Tunnel health endpoint returned ${response.status}.`);
+                }
             } catch (error) {
                 lastError = error;
             }
             await new Promise((resolve) => setTimeout(resolve, delay));
-            delay = Math.min(delay * 1.5, 3_000);
+            delay = Math.min(delay * 1.3, 3_000);
         }
     } finally {
         tunnel.off("exit", onExit);
     }
     if (tunnelExited) throw new Error("Cloudflare Quick Tunnel exited before it became reachable.");
-    throw new Error("Cloudflare Quick Tunnel did not become reachable before the startup timeout.", {
-        cause: lastError,
-    });
+    const detail = lastError instanceof Error ? ` Last check: ${lastError.message}` : "";
+    log(`Cloudflare Quick Tunnel did not become reachable within ${timeoutMs / 1_000} seconds; keeping it alive while DNS and edge propagation continue.${detail}`);
+    return false;
 }

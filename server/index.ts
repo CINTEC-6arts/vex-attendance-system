@@ -322,7 +322,11 @@ async function start(): Promise<void> {
             tunnel = null;
             return;
         }
-        log(`Quick Tunnel is ready at ${styleURL(tunnel.url)}.`);
+        if (tunnel.healthConfirmed) {
+            log(`Quick Tunnel is reachable at ${styleURL(tunnel.url)}.`);
+        } else {
+            log(`Quick Tunnel URL: ${styleURL(tunnel.url)}. External reachability is still propagating.`);
+        }
         log("Publishing the discovery record with the configured local Git credentials...");
         const session = await discovery.publishSession(tunnel.url);
         if (shuttingDown) {
@@ -345,7 +349,11 @@ async function start(): Promise<void> {
         log(`Guest signalling is available through ${styleURL(tunnel.url)}.`);
         log(`Invite expires at local time ${formatLocalTimestamp(session.expiresAt)}.`);
         log(`Session limits: ${config.maxGuests} signalling guests and ${config.maxUnauthenticatedGuests} unauthenticated connections.`);
-        log(styleHighlight("Server-mediated live sync is ready for hosting."));
+        log(styleHighlight(
+            tunnel.healthConfirmed
+                ? "Server-mediated live sync is ready for hosting."
+                : "Host session is published; external tunnel reachability is still propagating.",
+        ));
     } catch (error) {
         hostServer.stop(true);
         guestServer.stop(true);

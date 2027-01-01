@@ -65,6 +65,11 @@ time. Startup messages show listener setup, tunnel readiness, discovery
 publishing, session limits, and local invite expiry. Pairing secrets are never
 logged.
 
+Cloudflare may issue a tunnel URL before its DNS and edge are reachable. The
+server checks the guest health endpoint for up to 60 seconds; if propagation is
+still pending, it keeps the tunnel alive and publishes the invite rather than
+discarding the URL. Guests may need to wait briefly before joining.
+
 The host-control listener and guest-signalling listener bind to loopback by
 default:
 
