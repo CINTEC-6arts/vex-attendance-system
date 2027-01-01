@@ -21,6 +21,7 @@ import {
 import { createDeferredSync } from "#src/sync/live/shared/deferredSync";
 import { createDeferredReconciliation } from "#src/sync/live/shared/deferredReconciliation";
 import { createLiveRevisionReconciliation } from "#src/sync/live/shared/revisionReconciliation";
+import { createLiveSnapshotApplier } from "#src/sync/live/shared/snapshotApplication";
 import {
     createHostLiveSyncOffer,
     type HostLiveSyncOrchestrationDependencies,
@@ -50,7 +51,6 @@ import {
 import { createPermissiveLiveSnapshot } from "#lib/liveSyncPayload";
 import { isRemovedStudentIndices, isSyncDevice, isSyncNotes } from "#lib/syncTypes";
 import {
-    compareLiveSyncRevisions,
     encodeLiveSyncRevisions,
     isLiveSyncMetadata,
     type LiveSyncMetadata,
@@ -126,6 +126,34 @@ const syncConflictReview = createSyncConflictReview({
 });
 const hostState = new HostLiveSyncState();
 const clientState = new ClientLiveSyncState(liveSessionStore.session?.hostDeviceId || null);
+const liveSnapshotApplier = createLiveSnapshotApplier({
+    clientState,
+    revisionStore: liveRevisionStore,
+    getEventId: () => core.state.eventId,
+    getRecords: () => core.state.records,
+    requireConfidentialAccess,
+    getDatasetHash: () => core.getDatasetHash(),
+    mergeEventNotes: (notes, sourceDevice) =>
+        core.mergeEventNotes(notes, "live-sync", sourceDevice),
+    getSnapshotRevisions: liveRevisionReconciliation.getSnapshotRevisions,
+    applyRemovedStudents: liveRevisionReconciliation.applyRemovedStudents,
+    applyInspectionStatuses: liveRevisionReconciliation.applyInspectionStatuses,
+    decodePackedStatuses,
+    isAttendanceStatus: core.isAttendanceStatus,
+    getUnprocessedStatus: () => core.AttendanceStatus.UNPROCESSED,
+    getAttendanceStatus: core.getAttendanceStatus,
+    setAttendanceStatus: (record, status, sourceDevice) =>
+        core.setAttendanceStatus(record, status, "live-sync", sourceDevice),
+    saveAttendance: () => core.saveAttendance(),
+    renderPreservingScroll: () => core.renderPreservingScrollCallback(),
+    setPendingConflictMessage: (message) => {
+        core.liveConflictPendingMessage.textContent = message;
+    },
+    isPendingConflictDialogOpen: () => core.liveConflictPendingDialog.open,
+    showPendingConflictDialog: () => core.liveConflictPendingDialog.showModal(),
+    closePendingConflictDialog: () => core.liveConflictPendingDialog.close(),
+    showSyncToast,
+});
 let liveScanRunner: (() => void) | null = null;
 let lastScannedPayload = "";
 let lastScannedAt = 0;
@@ -1340,87 +1368,7 @@ async function applyLiveSnapshot(
     initialGuest: boolean = false,
     isCurrent: () => boolean = () => true,
 ): Promise<void> {
-    requireConfidentialAccess();
-    const payload = JSON.parse(raw) as core.ParsedSyncPayload;
-    if (
-        payload.v !== 6
-        || payload.m !== "confidential"
-        || payload.e !== core.state.eventId
-        || typeof payload.h !== "string"
-        || typeof payload.s !== "string"
-        || (payload.i !== undefined && typeof payload.i !== "string")
-        || !isRemovedStudentIndices(payload.r, core.state.records.length)
-        || !isSyncDevice(payload.d)
-        || !isSyncNotes(payload.n)
-    ) {
-        throw new Error("This live sync snapshot is not valid for the selected event.");
-    }
-    const sourceDevice = payload.d;
-    const incomingRevisions = liveRevisionReconciliation.getSnapshotRevisions(payload);
-    liveRevisionStore.synchronize();
-    if (payload.h !== await core.getDatasetHash()) {
-        throw new Error("The live sync data.csv fingerprint does not match this device.");
-    }
-    if (!isCurrent()) return;
-    core.mergeEventNotes(payload.n, "live-sync", sourceDevice);
-    liveRevisionReconciliation.applyRemovedStudents(payload.r, incomingRevisions.removedStudents, sourceDevice);
-    liveRevisionReconciliation.applyInspectionStatuses(
-        payload.i,
-        incomingRevisions.inspection,
-        initialGuest,
-        sourceDevice,
-    );
-
-    const statuses = decodePackedStatuses(payload.s);
-    const overridden: string[] = [];
-    const incomingStatuses = new Map<number, core.AttendanceStatus>();
-    core.state.records.forEach((_, index) => incomingStatuses.set(index, core.AttendanceStatus.UNPROCESSED));
-    statuses.forEach((entry) => {
-        if (Array.isArray(entry) && typeof entry[0] === "number" && core.isAttendanceStatus(entry[1])) {
-            incomingStatuses.set(entry[0], entry[1]);
-        }
-    });
-
-    core.state.records.forEach((record, index) => {
-        const incoming = incomingStatuses.get(index) || core.AttendanceStatus.UNPROCESSED;
-        const local = core.getAttendanceStatus(record);
-        const incomingRevision = incomingRevisions.attendance[index];
-        if (!incomingRevision) throw new Error("This live sync contains invalid attendance revisions.");
-        if (compareLiveSyncRevisions(incomingRevision, liveRevisionStore.getRevision("attendance", index)) <= 0) return;
-        if (initialGuest && local !== incoming) {
-            overridden.push(`${record.name}: ${local} -> ${incoming}`);
-            return;
-        }
-        if (local !== incoming) {
-            overridden.push(`${record.name}: ${local} -> ${incoming}`);
-        }
-        liveRevisionStore.acceptIncomingRevision("attendance", index, incomingRevision);
-        core.setAttendanceStatus(record, incoming, "live-sync", sourceDevice);
-    });
-
-    liveRevisionStore.markObserved();
-    liveRevisionStore.persist();
-    core.saveAttendance();
-    core.renderPreservingScrollCallback();
-
-    if (!showChanges) return;
-
-    if (initialGuest && overridden.length > 0) {
-        clientState.awaitingConflictResolution = true;
-        core.liveConflictPendingMessage.textContent =
-            `${overridden.length} conflicting status${overridden.length === 1 ? "" : "es"} are waiting for the host to resolve.`;
-        if (!core.liveConflictPendingDialog.open) core.liveConflictPendingDialog.showModal();
-        return;
-    }
-
-    if (!initialGuest && clientState.awaitingConflictResolution) {
-        clientState.awaitingConflictResolution = false;
-        if (core.liveConflictPendingDialog.open) core.liveConflictPendingDialog.close();
-    }
-
-    if (overridden.length > 0) {
-        showSyncToast(`${overridden.length} status${overridden.length === 1 ? "" : "es"} overridden`, true);
-    }
+    return liveSnapshotApplier.apply(raw, showChanges, initialGuest, isCurrent);
 }
 
 async function applySyncPayload(
