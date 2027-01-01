@@ -48,6 +48,7 @@ import {
 } from "#src/sync/live/host/messages";
 import { createSyncConflictReview } from "#src/sync/snapshot/conflictReview";
 import { createSyncPayloadApplier } from "#src/sync/snapshot/payloadApplication";
+import { createSyncPayloadRouter } from "#src/sync/snapshot/payloadRouter";
 import { bindSyncUi } from "#src/sync/uiBindings";
 import { createSnapshotDialog } from "#src/sync/ui/snapshotDialog";
 import { createLocalWebRtcSignal } from "#src/sync/live/shared/webrtcNegotiation";
@@ -507,6 +508,13 @@ const liveSnapshotReceiver = createLiveSnapshotReceiver({
 const liveSignalHandler = createLiveSignalHandler({
     joinOffer: joinLiveHostOffer,
     acceptAnswer: acceptLiveHostAnswer,
+});
+const syncPayloadRouter = createSyncPayloadRouter({
+    handleLiveSignal: handleLiveQr,
+    requireConfidentialAccess,
+    receiveLiveSnapshot: (raw) => liveSnapshotReceiver.receive(raw),
+    applySnapshotPayload: (raw, liveInitial, live, isCurrent) =>
+        syncPayloadApplier.apply(raw, liveInitial, live, isCurrent),
 });
 const hostMessageDependencies: HostLiveSyncMessageDependencies = {
     state: hostState,
@@ -969,13 +977,7 @@ async function applySyncPayload(
     live: boolean = false,
     isCurrent: () => boolean = () => true,
 ): Promise<void> {
-    if (await handleLiveQr(raw)) return;
-    if (raw.startsWith(liveSnapshotPrefix)) {
-        requireConfidentialAccess();
-        await receiveLiveSnapshot(raw.slice(liveSnapshotPrefix.length));
-        return;
-    }
-    await syncPayloadApplier.apply(raw, liveInitial, live, isCurrent);
+    return syncPayloadRouter(raw, liveInitial, live, isCurrent);
 }
 
 async function openQrSnapshotSync(): Promise<void> {
