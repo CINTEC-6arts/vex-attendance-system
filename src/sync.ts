@@ -22,6 +22,12 @@ import { createDeferredSync } from "#src/sync/live/shared/deferredSync";
 import { createDeferredReconciliation } from "#src/sync/live/shared/deferredReconciliation";
 import { createLiveRevisionReconciliation } from "#src/sync/live/shared/revisionReconciliation";
 import { createLiveSnapshotApplier } from "#src/sync/live/shared/snapshotApplication";
+import { createLiveSessionLifecycle } from "#src/sync/live/sessionLifecycle";
+import { createLiveSignalHandler } from "#src/sync/live/shared/signalHandling";
+import { createLiveSnapshotQueue } from "#src/sync/live/shared/snapshotQueue";
+import { createLivePeerConnectionHandler } from "#src/sync/live/shared/peerConnection";
+import { createDeferredSnapshotValidator } from "#src/sync/live/shared/deferredSnapshotValidation";
+import { createSyncCameraFlow } from "#src/sync/ui/cameraFlow";
 import { createPeerSnapshotFactory } from "#src/sync/live/shared/peerSnapshot";
 import { createSnapshotMetadataAppender } from "#src/sync/live/shared/snapshotMetadata";
 import { createLiveSnapshotReceiver } from "#src/sync/live/shared/snapshotReceiver";
@@ -54,11 +60,6 @@ import {
 } from "#src/sync/snapshot/data";
 import { createPermissiveLiveSnapshot } from "#lib/liveSyncPayload";
 import {
-    isLiveSyncMetadata,
-} from "#lib/liveSyncRevision";
-import {
-    decodeLiveSignalBytes,
-    decodeLiveSignalPayload,
     decodeLiveSignalTokenBytes,
     type LiveSignalDescription,
 } from "#lib/liveSignal";
@@ -75,7 +76,6 @@ import {
 } from "#lib/liveSyncMessage";
 import {
     countDeferredLiveSyncSnapshots,
-    type DeferredLiveSyncEnvelope,
 } from "#lib/liveSyncDeferred";
 
 const syncCamera = new BrowserSyncCamera();
@@ -100,6 +100,10 @@ const liveRevisionReconciliation = createLiveRevisionReconciliation({
     unpackInspectionStatuses,
     inspectionStatusCodes,
     notInspectedStatus: core.InspectionStatus.NOT_INSPECTED,
+});
+const deferredSnapshotValidator = createDeferredSnapshotValidator({
+    getRecipientDeviceId: () => core.state.deviceId,
+    getRevisionLengths: () => liveRevisionReconciliation.getLiveRevisionLengths("confidential"),
 });
 const liveSessionStore = new BrowserLiveSessionStore(core.showErrorPopup);
 const syncConflictReview = createSyncConflictReview({
@@ -189,6 +193,21 @@ type LivePairingMethod = "qr" | "manual";
 const persistedHostPeers = liveSessionStore.peers;
 let liveRole: LiveSyncRole | null = liveSessionStore.session?.role || null;
 let livePairingMethod: LivePairingMethod = "qr";
+const syncCameraFlow = createSyncCameraFlow({
+    camera: syncCamera,
+    syncVideo: core.syncVideo,
+    liveSyncVideo: core.liveSyncVideo,
+    cameraSelect: core.cameraSelect,
+    cameraSelectWrap: core.cameraSelectWrap,
+    liveCameraSelect: core.liveCameraSelect,
+    liveCameraSelectWrap: core.liveCameraSelectWrap,
+    syncDialog: core.syncDialog,
+    liveSyncDialog: core.liveSyncDialog,
+    syncMethodDialog: core.syncMethodDialog,
+    getLivePairingMethod: () => livePairingMethod,
+    resetFailedLiveJoin,
+    showError: core.showErrorPopup,
+});
 const hostPeerManagement = createHostPeerManagement({
     state: hostState,
     persistedPeers: persistedHostPeers,
@@ -204,6 +223,19 @@ const hostPeerManagement = createHostPeerManagement({
     liveHostPeerList: core.liveHostPeerList,
     setStatus: setLiveSyncStatus,
     setIndicator: setLiveSyncIndicator,
+});
+const livePeerConnectionHandler = createLivePeerConnectionHandler({
+    getRole: () => liveRole,
+    getClientDeviceCount: () => clientState.deviceCount,
+    getCurrentClientChannel,
+    isIntentionallyClosed: (channel) => intentionallyClosedLiveChannels.has(channel),
+    getOpenHostChannelCount,
+    broadcastDeviceCount: broadcastLiveDeviceCount,
+    setStatus: setLiveSyncStatus,
+    setIndicator: setLiveSyncIndicator,
+    showNotice: showLiveSyncNotice,
+    startKeepAlive: startLiveKeepAlive,
+    stopKeepAlive: stopLiveKeepAlive,
 });
 const peerSnapshotFactory = createPeerSnapshotFactory({
     getPayloadRole: () => liveRole === LiveSyncRole.HOST ? "hub" : "device",
@@ -242,7 +274,7 @@ const deferredReconciliation = createDeferredReconciliation({
         && core.state.eventId === eventId
         && core.state.accessLevel === "confidential",
     getCurrentEventId: () => core.state.eventId,
-    validateSnapshot: validateDeferredSnapshot,
+    validateSnapshot: deferredSnapshotValidator,
     applySnapshot: (raw, isCurrent) => applyLiveSnapshot(raw, false, false, isCurrent),
     setApplyingSnapshot: (applying) => {
         core.syncRuntime.liveApplyingSnapshot = applying;
@@ -260,8 +292,30 @@ const liveSyncKeepAlive = createLiveSyncKeepAlive({
     resendDeferredSnapshots: deferredSync.resendSnapshots,
     showError: (error) => core.showErrorPopup(error instanceof Error ? error.message : String(error)),
 });
+const liveSessionLifecycle = createLiveSessionLifecycle({
+    hostState,
+    clientState,
+    persistedHostPeers,
+    getRole: () => liveRole,
+    setRole: (role) => {
+        liveRole = role;
+    },
+    stopCamera: stopSyncCamera,
+    stopKeepAlive: liveSyncKeepAlive.stop,
+    closeChannel: closeLiveChannelIntentionally,
+    persistSession: persistLiveSession,
+    clearSession: () => liveSessionStore.clear(),
+    setDeferredStatus: setDeferredSyncStatus,
+    resetFailedJoinUi: resetFailedLiveJoinUi,
+    resetDisconnectedUi: resetDisconnectedLiveSyncUi,
+});
 const intentionallyClosedLiveChannels = new WeakSet<RTCDataChannel>();
-let liveSnapshotReceiveQueue: Promise<void> = Promise.resolve();
+const liveSnapshotQueue = createLiveSnapshotQueue({
+    receiveSnapshot: receiveLiveSnapshot,
+    showError: (syncError) => core.showErrorPopup(
+        syncError instanceof Error ? syncError.message : String(syncError),
+    ),
+});
 const liveSyncAuthentication = createLiveSyncAuthentication({
     hostState,
     clientState,
@@ -319,6 +373,10 @@ const liveSnapshotReceiver = createLiveSnapshotReceiver({
     syncHostPeers: async () => {
         await Promise.all([...hostState.channels.keys()].map((session) => syncLiveHostPeer(session)));
     },
+});
+const liveSignalHandler = createLiveSignalHandler({
+    joinOffer: joinLiveHostOffer,
+    acceptAnswer: acceptLiveHostAnswer,
 });
 const hostMessageDependencies: HostLiveSyncMessageDependencies = {
     state: hostState,
@@ -483,25 +541,14 @@ function requireConfidentialAccess(): void {
 }
 
 function stopSyncCamera(): void {
-    syncCamera.stop();
-    core.syncVideo.srcObject = null;
-    core.liveSyncVideo.srcObject = null;
+    syncCameraFlow.stop();
 }
 
 function resetFailedLiveJoin(): void {
-    if (liveRole !== LiveSyncRole.CLIENT || clientState.peer) return;
-    liveRole = null;
-    clientState.hostSyncState = null;
-    setDeferredSyncStatus("");
-    clientState.hostDeviceName = null;
-    clientState.hostIdentityAnnounced = false;
-    clientState.deviceNameSent = false;
-    clientState.syncStateAnnouncement = "";
-    clientState.authenticatedEvent = null;
-    clientState.authChallenge = null;
-    clientState.hostDeviceId = null;
-    clientState.initialSnapshotPending = false;
-    persistLiveSession();
+    liveSessionLifecycle.resetFailedJoin();
+}
+
+function resetFailedLiveJoinUi(): void {
     core.hostWebRTCButton.disabled = false;
     core.joinWebRTCButton.disabled = false;
     core.disconnectWebRTCButton.disabled = true;
@@ -519,11 +566,11 @@ function resetFailedLiveJoin(): void {
 }
 
 async function lockSyncOrientation(): Promise<void> {
-    await syncCamera.lockOrientation();
+    await syncCameraFlow.lockOrientation();
 }
 
 function unlockSyncOrientation(): void {
-    syncCamera.unlockOrientation();
+    syncCameraFlow.unlockOrientation();
 }
 
 async function startSyncCamera(
@@ -533,43 +580,19 @@ async function startSyncCamera(
     selectWrap: HTMLElement = core.cameraSelectWrap,
     live: boolean = false,
 ): Promise<void> {
-    stopSyncCamera();
-    await syncCamera.start({
-        deviceId,
-        video,
-        select,
-        selectWrap,
-        live,
-        canContinue: () => !live || (core.liveSyncDialog.open && livePairingMethod === "qr"),
-        onCameraFailure: () => {
-            stopSyncCamera();
-            resetFailedLiveJoin();
-        },
-        onCameraEnded: () => {
-            stopSyncCamera();
-            resetFailedLiveJoin();
-            core.showErrorPopup("The selected video source stopped. Choose another camera to continue.");
-        },
-    });
+    await syncCameraFlow.start(deviceId, video, select, selectWrap, live);
 }
 
 function stopAfterScanError(video: HTMLVideoElement, scanError: unknown): void {
-    stopSyncCamera();
-    video.hidden = true;
-    resetFailedLiveJoin();
-    core.showErrorPopup(scanError instanceof Error ? scanError.message : String(scanError));
+    syncCameraFlow.stopAfterScanError(video, scanError);
 }
 
 function closeSyncDialog(): void {
-    stopSyncCamera();
-    unlockSyncOrientation();
-    core.syncDialog.close();
+    syncCameraFlow.closeSnapshotDialog();
 }
 
 function closeLiveSyncDialog(): void {
-    stopSyncCamera();
-    unlockSyncOrientation();
-    core.liveSyncDialog.close();
+    syncCameraFlow.closeLiveDialog();
 }
 
 function closeLiveChannelIntentionally(channel: RTCDataChannel): void {
@@ -578,49 +601,10 @@ function closeLiveChannelIntentionally(channel: RTCDataChannel): void {
 }
 
 function disconnectLiveSync(): void {
-    stopSyncCamera();
-    stopLiveKeepAlive();
-    hostState.keepAliveStates.forEach((state) => {
-        if (state.probeTimer !== null) window.clearTimeout(state.probeTimer);
-    });
-    hostState.keepAliveStates.clear();
-    hostState.lastBroadcastDeviceCount = null;
-    hostState.lastResponsiveSessions.clear();
-    clientState.deviceCount = 0;
-    if (clientState.channel) closeLiveChannelIntentionally(clientState.channel);
-    hostState.channels.forEach(closeLiveChannelIntentionally);
-    clientState.peer?.close();
-    clientState.peer = null;
-    clientState.channel = null;
-    hostState.peers.forEach((peer) => peer.close());
-    hostState.peers.clear();
-    hostState.channels.clear();
-    hostState.peerSyncStates.clear();
-    hostState.peerStateAnnouncements.clear();
-    hostState.peerDeviceIds.clear();
-    hostState.peerNamesAnnounced.clear();
-    hostState.peerForcedPermissive.clear();
-    hostState.forcedPermissiveAcknowledged.clear();
-    hostState.peerAuthenticatedEvents.clear();
-    hostState.authChallenges.clear();
-    hostState.initialSnapshotPending.clear();
-    persistedHostPeers.clear();
-    hostState.pendingOfferSession = null;
-    clientState.hostSyncState = null;
-    clientState.hostDeviceName = null;
-    clientState.hostIdentityAnnounced = false;
-    clientState.deviceNameSent = false;
-    clientState.syncStateAnnouncement = "";
-    clientState.authenticatedEvent = null;
-    clientState.authChallenge = null;
-    clientState.sendSequence = 0;
-    clientState.receiveSequence = 0;
-    clientState.acknowledgedSequence = 0;
-    clientState.hostDeviceId = null;
-    liveRole = null;
-    clientState.initialSnapshotPending = false;
-    clientState.awaitingConflictResolution = false;
-    setDeferredSyncStatus("");
+    liveSessionLifecycle.disconnect();
+}
+
+function resetDisconnectedLiveSyncUi(): void {
     setLiveSyncIndicator(false, "Live sync inactive");
     setLiveSyncStatus("Live sync is disconnected");
     core.liveSyncCanvas.hidden = true;
@@ -637,16 +621,11 @@ function disconnectLiveSync(): void {
     core.liveClientOfferText.value = "";
     core.liveClientAnswerText.value = "";
     if (core.liveHostPeerDialog.open) core.liveHostPeerDialog.close();
-    liveSessionStore.clear();
     updateLivePairingPresentation();
 }
 
 function backToSyncMethods(fromSnapshot: boolean): void {
-    stopSyncCamera();
-    unlockSyncOrientation();
-    if (fromSnapshot) core.syncDialog.close();
-    else core.liveSyncDialog.close();
-    core.syncMethodDialog.showModal();
+    syncCameraFlow.backToMethods(fromSnapshot);
 }
 
 async function refreshSyncQr(): Promise<void> {
@@ -924,35 +903,7 @@ function stopLiveKeepAlive(): void {
 }
 
 function handleLivePeerConnectionState(peer: RTCPeerConnection): void {
-    if (peer.connectionState === "connected") {
-        const message = liveRole === LiveSyncRole.HOST ? "Live host connected" : "Connected to live host";
-        setLiveSyncStatus(message, true);
-        if (liveRole === LiveSyncRole.HOST) {
-            broadcastLiveDeviceCount(true);
-        } else {
-            const count = clientState.deviceCount || 1;
-            setLiveSyncIndicator(true, `${count} device${count === 1 ? "" : "s"} connected`, count);
-        }
-        showLiveSyncNotice(message);
-        startLiveKeepAlive();
-    } else if (peer.connectionState === "disconnected"
-        || peer.connectionState === "failed"
-        || peer.connectionState === "closed") {
-        if (liveRole === LiveSyncRole.HOST) {
-            broadcastLiveDeviceCount(true);
-            if (!getOpenHostChannelCount()) stopLiveKeepAlive();
-        } else {
-            setLiveSyncStatus("Live sync disconnected");
-            setLiveSyncIndicator(false, "Live sync inactive");
-            stopLiveKeepAlive();
-        }
-        if (liveRole === LiveSyncRole.CLIENT
-            && (peer.connectionState === "failed" || peer.connectionState === "closed")) {
-            const channel = getCurrentClientChannel();
-            if (channel && !intentionallyClosedLiveChannels.has(channel)
-                && channel.readyState !== "closed") channel.close();
-        }
-    }
+    livePeerConnectionHandler.handle(peer);
 }
 
 async function syncLiveHostPeer(session: string): Promise<void> {
@@ -989,43 +940,11 @@ function queueLiveSnapshot(
     hostSession?: string,
     channel?: RTCDataChannel,
 ): void {
-    void serializeLiveSnapshotTask(async () => {
-        if (!isCurrent()) return;
-        await receiveLiveSnapshot(raw, remoteState, hostSession, isCurrent, channel);
-    }).catch((syncError) => {
-        if (isCurrent()) {
-            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-        }
-    });
-}
-
-function serializeLiveSnapshotTask(task: () => Promise<void>): Promise<void> {
-    const nextTask = liveSnapshotReceiveQueue.then(task);
-    liveSnapshotReceiveQueue = nextTask.catch(() => { });
-    return nextTask;
-}
-
-function validateDeferredSnapshot(raw: string, envelope: DeferredLiveSyncEnvelope): void {
-    const payload = JSON.parse(raw) as core.ParsedSyncPayload;
-    if (payload.v !== 6
-        || payload.m !== "confidential"
-        || payload.e !== envelope.eventId
-        || payload.h !== envelope.datasetHash
-        || envelope.recipientDeviceId !== core.state.deviceId
-        || !payload.d
-        || payload.d.id !== envelope.senderDeviceId
-        || payload.d.role !== "device"
-        || !isLiveSyncMetadata(
-            payload.live,
-            liveRevisionReconciliation.getLiveRevisionLengths("confidential"),
-        )
-        || payload.live.sequence !== envelope.sequence) {
-        throw new Error("The encrypted update metadata does not match its snapshot.");
-    }
+    liveSnapshotQueue.queueSnapshot(raw, remoteState, isCurrent, hostSession, channel);
 }
 
 function reconcileDeferredLiveSync(eventId: string): Promise<void> {
-    return serializeLiveSnapshotTask(() => deferredReconciliation.reconcile(eventId));
+    return liveSnapshotQueue.run(() => deferredReconciliation.reconcile(eventId));
 }
 
 function configureHostChannel(session: string, channel: RTCDataChannel): void {
@@ -1054,44 +973,15 @@ async function acceptLiveHostAnswer(payload: LiveSignalDescription): Promise<voi
 }
 
 async function handleLiveQr(raw: string): Promise<boolean> {
-    let payload: LiveSignalDescription;
-    try {
-        payload = decodeLiveSignalPayload(raw);
-    } catch {
-        return false;
-    }
-    return applyLiveSignal(payload);
+    return liveSignalHandler.handleQr(raw);
 }
 
 async function handleLiveQrBytes(raw: Uint8Array): Promise<boolean> {
-    let payload: LiveSignalDescription;
-    try {
-        payload = decodeLiveSignalBytes(raw);
-    } catch {
-        return false;
-    }
-    return applyLiveSignal(payload);
-}
-
-async function applyLiveSignal(payload: LiveSignalDescription): Promise<boolean> {
-    if (payload.type === "offer") await joinLiveHostOffer(payload);
-    else await acceptLiveHostAnswer(payload);
-    return true;
+    return liveSignalHandler.handleQrBytes(raw);
 }
 
 async function handleManualLiveSignal(raw: string, expectedRole: LiveSyncRole): Promise<void> {
-    const payload = decodeLiveSignalPayload(raw.trim());
-    if (expectedRole === LiveSyncRole.CLIENT && payload.type === "offer") {
-        await joinLiveHostOffer(payload);
-        return;
-    }
-    if (expectedRole === LiveSyncRole.HOST && payload.type === "answer") {
-        await acceptLiveHostAnswer(payload);
-        return;
-    }
-    throw new Error(expectedRole === LiveSyncRole.CLIENT
-        ? "Paste the host's WebRTC offer."
-        : "Paste the guest's WebRTC answer.");
+    return liveSignalHandler.handleManual(raw, expectedRole);
 }
 
 async function copyLiveSignal(textArea: HTMLTextAreaElement, signalName: string): Promise<void> {
