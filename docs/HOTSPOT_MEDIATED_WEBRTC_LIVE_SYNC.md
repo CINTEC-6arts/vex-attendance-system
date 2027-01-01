@@ -80,8 +80,12 @@ attendance statuses, removed-student state, and student notes. Incompatible
 events or fingerprints pause data sync without disconnecting the peers.
 
 The host receives guest snapshots and broadcasts its local snapshot to open
-peer channels. Incoming live snapshots continue through the existing conflict
-review flow.
+peer channels. Live snapshots also carry up to 256 recent per-event operations
+for attendance, inspection, and student-removal changes. The history is stored
+locally and records each change's base revision, so concurrent attendance edits
+can be distinguished from ordinary catch-up and sent to the existing review
+choices. Permissive snapshots include inspection operations only. Full
+snapshots remain the checkpoint and compatibility path for reconnecting peers.
 
 When a confidential guest is connected to a permissive host, the guest also
 sends an AES-GCM-encrypted full snapshot. The host stores only the ciphertext

@@ -132,6 +132,11 @@ const syncConflictReview = createSyncConflictReview({
     reviewDialog: core.syncReviewDialog,
     child: core.child,
     getAttendanceStatus: core.getAttendanceStatus,
+    recordLiveAttendanceResolution: (record) => {
+        const index = core.state.records.indexOf(record);
+        if (index < 0) throw new Error("The live-sync conflict target is no longer in this event.");
+        liveRevisionStore.recordResolution("attendance", index);
+    },
     setAttendanceStatus: (record, status, source, sourceDevice) =>
         core.setAttendanceStatus(record, status, source, sourceDevice),
     attendanceKey: core.attendanceKey,
@@ -148,7 +153,9 @@ const syncPayloadApplier = createSyncPayloadApplier({
     getInspectionDatasetHash: () => core.getInspectionDatasetHash(),
     requireConfidentialAccess,
     getSnapshotRevisions: liveRevisionReconciliation.getSnapshotRevisions,
+    getSnapshotChanges: liveRevisionReconciliation.getSnapshotChanges,
     applyLiveInspectionStatuses: liveRevisionReconciliation.applyInspectionStatuses,
+    applyLiveRemovedStudents: liveRevisionReconciliation.applyRemovedStudents,
     applyInspectionStatuses,
     mergeEventNotes: (notes, source, sourceDevice) =>
         core.mergeEventNotes(notes, source, sourceDevice),
@@ -190,6 +197,7 @@ const liveSnapshotApplier = createLiveSnapshotApplier({
     mergeEventNotes: (notes, sourceDevice) =>
         core.mergeEventNotes(notes, "live-sync", sourceDevice),
     getSnapshotRevisions: liveRevisionReconciliation.getSnapshotRevisions,
+    getSnapshotChanges: liveRevisionReconciliation.getSnapshotChanges,
     applyRemovedStudents: liveRevisionReconciliation.applyRemovedStudents,
     applyInspectionStatuses: liveRevisionReconciliation.applyInspectionStatuses,
     decodePackedStatuses,

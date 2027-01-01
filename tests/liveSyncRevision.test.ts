@@ -3,7 +3,10 @@ import {
     compareLiveSyncRevisions,
     decodeLiveSyncRevisions,
     encodeLiveSyncRevisions,
+    hasLiveSyncCausalPath,
+    isLiveSyncChanges,
     isLiveSyncMetadata,
+    type LiveSyncChange,
     type LiveSyncStatusRevisions,
 } from "#lib/liveSyncRevision";
 
@@ -59,4 +62,46 @@ test("live sync metadata validates sequence, device references, and field bounds
         ...metadata,
         revisions: { ...metadata.revisions, attendance: [[0, 1, 0], [0, 2, 0]] },
     }, lengths)).toBe(false);
+});
+
+test("change history validates fields and follows operation ancestry", () => {
+    const root = { counter: 0, deviceId: "device-a" };
+    const first: LiveSyncChange = {
+        id: "device-a:1",
+        field: "attendance",
+        index: 0,
+        base: root,
+        revision: { counter: 1, deviceId: "device-a" },
+        value: "present",
+    };
+    const next: LiveSyncChange = {
+        id: "device-a:2",
+        field: "attendance",
+        index: 0,
+        base: first.revision,
+        revision: { counter: 2, deviceId: "device-a" },
+        value: "absent",
+    };
+    const concurrent: LiveSyncChange = {
+        id: "device-b:2",
+        field: "attendance",
+        index: 0,
+        base: root,
+        revision: { counter: 2, deviceId: "device-b" },
+        value: "flagged",
+    };
+    const lengths = { attendance: 1, inspection: 0, removedStudents: 0 };
+
+    expect(isLiveSyncChanges([first, next], lengths)).toBe(true);
+    expect(isLiveSyncChanges([{ ...first, index: 1 }], lengths)).toBe(false);
+    expect(isLiveSyncChanges([{ ...first, id: "mismatched-id" }], lengths)).toBe(false);
+    expect(isLiveSyncChanges([{ ...first, value: "not-a-status" }], lengths)).toBe(false);
+    expect(hasLiveSyncCausalPath([first, next], "attendance", 0, root, next.revision)).toBe(true);
+    expect(hasLiveSyncCausalPath(
+        [first, concurrent],
+        "attendance",
+        0,
+        first.revision,
+        concurrent.revision,
+    )).toBe(false);
 });

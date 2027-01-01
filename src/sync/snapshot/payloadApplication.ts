@@ -1,10 +1,24 @@
 import type * as core from "#src/core";
 import { isRemovedStudentIndices, isSyncDevice, isSyncNotes } from "#lib/syncTypes";
-import type { LiveSyncStatusRevisions } from "#lib/liveSyncRevision";
+import {
+    compareLiveSyncRevisions,
+    hasLiveSyncCausalPath,
+    type LiveSyncChange,
+    type LiveSyncStatusRevisions,
+} from "#lib/liveSyncRevision";
 import type { BrowserLiveRevisionStore } from "#src/sync/live/shared/revisionStore";
 import type { SyncConflictReviewController } from "#src/sync/snapshot/conflictReview";
 
-type RevisionStore = Pick<BrowserLiveRevisionStore, "synchronize" | "markObserved" | "persist">;
+type RevisionStore = Pick<
+    BrowserLiveRevisionStore,
+    | "synchronize"
+    | "getRevision"
+    | "getChanges"
+    | "mergeIncomingChanges"
+    | "acceptIncomingRevision"
+    | "markObserved"
+    | "persist"
+>;
 
 export type SyncPayloadApplicationDependencies = {
     revisionStore: RevisionStore;
@@ -16,10 +30,16 @@ export type SyncPayloadApplicationDependencies = {
     getInspectionDatasetHash(): Promise<string>;
     requireConfidentialAccess(): void;
     getSnapshotRevisions(payload: core.ParsedSyncPayload): LiveSyncStatusRevisions;
+    getSnapshotChanges(payload: core.ParsedSyncPayload): LiveSyncChange[];
     applyLiveInspectionStatuses(
         value: string | undefined,
         revisions: LiveSyncStatusRevisions["inspection"],
         preserveNotInspected: boolean,
+        sourceDevice: core.SyncDevice,
+    ): void;
+    applyLiveRemovedStudents(
+        indices: number[],
+        revisions: LiveSyncStatusRevisions["removedStudents"],
         sourceDevice: core.SyncDevice,
     ): void;
     applyInspectionStatuses(
@@ -96,12 +116,14 @@ export function createSyncPayloadApplier(dependencies: SyncPayloadApplicationDep
         }
         if (payload.m === "permissive") {
             const source = live ? "live-sync" : "qr-sync";
+            const incomingRevisions = live ? dependencies.getSnapshotRevisions(payload) : null;
+            const incomingChanges = live ? dependencies.getSnapshotChanges(payload) : [];
             if (live) {
-                const incomingRevisions = dependencies.getSnapshotRevisions(payload);
                 dependencies.revisionStore.synchronize();
+                dependencies.revisionStore.mergeIncomingChanges(incomingChanges);
                 dependencies.applyLiveInspectionStatuses(
                     payload.i,
-                    incomingRevisions.inspection,
+                    incomingRevisions!.inspection,
                     liveInitial,
                     payload.d,
                 );
@@ -123,16 +145,51 @@ export function createSyncPayloadApplier(dependencies: SyncPayloadApplicationDep
         dependencies.requireConfidentialAccess();
         const sourceDevice = payload.d;
         const source = live ? "live-sync" : "qr-sync";
+        const incomingRevisions = live ? dependencies.getSnapshotRevisions(payload) : null;
+        const incomingChanges = live ? dependencies.getSnapshotChanges(payload) : [];
+        if (live) {
+            dependencies.revisionStore.synchronize();
+            dependencies.revisionStore.mergeIncomingChanges(incomingChanges);
+        }
+        const knownChanges = live ? dependencies.revisionStore.getChanges() : [];
         dependencies.mergeEventNotes(payload.n, source, sourceDevice);
-        dependencies.mergeRemovedStudentIndices(payload.r, source, sourceDevice);
-        dependencies.applyInspectionStatuses(payload.i, source, sourceDevice, liveInitial);
+        if (live) {
+            dependencies.applyLiveRemovedStudents(
+                payload.r,
+                incomingRevisions!.removedStudents,
+                sourceDevice,
+            );
+            dependencies.applyLiveInspectionStatuses(
+                payload.i,
+                incomingRevisions!.inspection,
+                liveInitial,
+                sourceDevice,
+            );
+        } else {
+            dependencies.mergeRemovedStudentIndices(payload.r, source, sourceDevice);
+            dependencies.applyInspectionStatuses(payload.i, source, sourceDevice, liveInitial);
+        }
         dependencies.conflictReview.clear();
         const importedCounts = new Map<core.AttendanceStatus, number>(
             dependencies.attendanceStatuses.map((status) => [status, 0]),
         );
         const statuses = dependencies.decodePackedStatuses(payload.s);
         const records = dependencies.getRecords();
-        statuses.forEach((entry) => {
+        const incomingStatuses = new Map<number, core.AttendanceStatus>(
+            records.map((_, index) => [index, dependencies.getUnprocessedStatus()]),
+        );
+        statuses.forEach(([index, status]) => {
+            if (records[index] && dependencies.isAttendanceStatus(status)) {
+                incomingStatuses.set(index, status);
+            }
+        });
+        const statusEntries = live
+            ? records.map((_, index) => [
+                index,
+                incomingStatuses.get(index) || dependencies.getUnprocessedStatus(),
+            ] as [number, core.AttendanceStatus])
+            : statuses;
+        statusEntries.forEach((entry) => {
             if (!Array.isArray(entry)
                 || typeof entry[0] !== "number"
                 || !dependencies.isAttendanceStatus(entry[1])
@@ -141,13 +198,61 @@ export function createSyncPayloadApplier(dependencies: SyncPayloadApplicationDep
             const incoming = entry[1];
             const local = dependencies.getAttendanceStatus(record);
             if (local !== dependencies.getUnprocessedStatus() && local !== incoming) {
-                dependencies.conflictReview.add(record, incoming, sourceDevice);
-                return;
+                if (!live) {
+                    dependencies.conflictReview.add(record, incoming, sourceDevice);
+                    return;
+                }
+            }
+            if (live) {
+                const currentRevision = dependencies.revisionStore.getRevision("attendance", entry[0]);
+                const incomingRevision = incomingRevisions!.attendance[entry[0]];
+                if (!incomingRevision) {
+                    throw new Error("This live sync contains invalid attendance revisions.");
+                }
+                const hasCausalRelation = hasLiveSyncCausalPath(
+                    knownChanges,
+                    "attendance",
+                    entry[0],
+                    currentRevision,
+                    incomingRevision,
+                ) || hasLiveSyncCausalPath(
+                    knownChanges,
+                    "attendance",
+                    entry[0],
+                    incomingRevision,
+                    currentRevision,
+                );
+                const trackedConflict = local !== incoming
+                    && currentRevision.counter > 0
+                    && incomingRevision.counter > 0
+                    && !hasCausalRelation;
+                const hasIncomingOperation = incomingChanges.some((change) =>
+                    change.field === "attendance"
+                    && change.index === entry[0]
+                    && compareLiveSyncRevisions(change.revision, incomingRevision) === 0
+                );
+                const legacyInitialConflict = liveInitial
+                    && local !== incoming
+                    && !hasIncomingOperation;
+                if (trackedConflict || legacyInitialConflict) {
+                    dependencies.conflictReview.add(record, incoming, sourceDevice, "live-sync");
+                    return;
+                }
+                if (compareLiveSyncRevisions(incomingRevision, currentRevision) <= 0) return;
+                dependencies.revisionStore.acceptIncomingRevision(
+                    "attendance",
+                    entry[0],
+                    incomingRevision,
+                );
             }
             dependencies.setAttendanceStatus(record, incoming, source, sourceDevice);
             importedCounts.set(incoming, (importedCounts.get(incoming) || 0) + 1);
         });
         dependencies.saveAttendance();
+        if (live) {
+            dependencies.revisionStore.markObserved();
+            dependencies.revisionStore.persist();
+        }
         dependencies.renderPreservingScroll();
         const importedCount = [...importedCounts.values()].reduce((total, count) => total + count, 0);
         if (!live) {

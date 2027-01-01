@@ -31,8 +31,13 @@ host. Each guest gets an independent WebRTC connection.
 
 The tunnel is used only for discovery-assisted signalling. After a DataChannel
 opens, the guest signalling socket closes and attendance data travels directly
-over WebRTC. Event passwords, access tiers, peer authentication, and existing
-merge behaviour remain unchanged.
+over WebRTC. Both server-mediated and hotspot-mediated pairing use the same
+revision-aware snapshot channel. Snapshots carry up to 256 recent per-event
+operations for attendance, inspection, and student-removal changes; base revisions
+identify concurrent attendance edits for review. Permissive snapshots include
+inspection operations only, and full snapshots remain the checkpoint and
+compatibility path. Event passwords, access tiers, and peer authentication
+remain unchanged.
 
 ## Running the host service
 

@@ -1,8 +1,10 @@
 import * as core from "#src/core";
 import type {
+    LiveSyncChange,
     LiveSyncRevision,
     LiveSyncStatusRevisions,
 } from "#lib/liveSyncRevision";
+import { isLiveSyncChanges, sameLiveSyncRevision } from "#lib/liveSyncRevision";
 
 export type LiveStatusValues = {
     attendance: core.AttendanceStatus[];
@@ -17,6 +19,7 @@ type PersistedLiveRevisions = {
     inspection: LiveSyncRevision[];
     removedStudents: LiveSyncRevision[];
     values: LiveStatusValues;
+    changes?: LiveSyncChange[];
 };
 
 type RevisionField = keyof LiveSyncStatusRevisions;
@@ -69,6 +72,7 @@ export class BrowserLiveRevisionStore {
     };
     private persistedValues: LiveStatusValues | null = null;
     private observedValues: LiveStatusValues | null = null;
+    private changes: LiveSyncChange[] = [];
 
     get statusRevisions(): LiveSyncStatusRevisions {
         return this.revisions;
@@ -81,6 +85,48 @@ export class BrowserLiveRevisionStore {
     acceptIncomingRevision(field: RevisionField, index: number, revision: LiveSyncRevision): void {
         this.revisions[field][index] = revision;
         this.counter = Math.max(this.counter, revision.counter);
+    }
+
+    getChanges(): LiveSyncChange[] {
+        return [...this.changes];
+    }
+
+    recordResolution(field: RevisionField, index: number): void {
+        const previousRevision = this.revisions[field][index];
+        if (!previousRevision) throw new Error("The live-sync conflict target is invalid.");
+        this.synchronize();
+        const currentRevision = this.revisions[field][index];
+        if (!currentRevision) throw new Error("The live-sync conflict target is invalid.");
+        if (!sameLiveSyncRevision(previousRevision, currentRevision)) return;
+        if (this.counter >= Number.MAX_SAFE_INTEGER) {
+            throw new Error("Live-sync revision counter is exhausted.");
+        }
+        const revision = { counter: ++this.counter, deviceId: core.state.deviceId };
+        this.revisions[field][index] = revision;
+        this.appendChange({
+            id: `${revision.deviceId}:${revision.counter}`,
+            field,
+            index,
+            base: currentRevision,
+            revision,
+            value: this.currentValues()[field][index] as string | boolean,
+        });
+        this.persist();
+    }
+
+    mergeIncomingChanges(changes: LiveSyncChange[]): void {
+        if (!isLiveSyncChanges(changes, {
+            attendance: this.revisions.attendance.length,
+            inspection: this.revisions.inspection.length,
+            removedStudents: this.revisions.removedStudents.length,
+        })) {
+            throw new Error("The incoming live-sync change history is invalid.");
+        }
+        changes.forEach((change) => {
+            this.appendChange(change);
+            this.counter = Math.max(this.counter, change.revision.counter);
+        });
+        this.persist();
     }
 
     synchronize(): void {
@@ -96,6 +142,7 @@ export class BrowserLiveRevisionStore {
             const stored = this.readPersisted(key, values, preserveRestrictedRevisions);
             this.eventId = eventId;
             this.counter = stored?.counter || 0;
+            this.changes = stored?.changes || [];
             this.revisions = {
                 attendance: stored?.attendance || values.attendance.map(() => ({
                     counter: 0,
@@ -134,15 +181,30 @@ export class BrowserLiveRevisionStore {
             this.setObservedValues(values);
             return;
         }
-        const update = <T>(current: T[], observed: T[], revisions: LiveSyncRevision[]): boolean => {
+        const update = <T>(
+            field: RevisionField,
+            current: T[],
+            observed: T[],
+            revisions: LiveSyncRevision[],
+        ): boolean => {
             let changed = false;
             current.forEach((value, index) => {
                 if (value === observed[index]) return;
                 if (this.counter >= Number.MAX_SAFE_INTEGER) {
                     throw new Error("Live-sync revision counter is exhausted.");
                 }
+                const base = revisions[index];
                 this.counter += 1;
-                revisions[index] = { counter: this.counter, deviceId: core.state.deviceId };
+                const revision = { counter: this.counter, deviceId: core.state.deviceId };
+                revisions[index] = revision;
+                this.appendChange({
+                    id: `${revision.deviceId}:${revision.counter}`,
+                    field,
+                    index,
+                    base,
+                    revision,
+                    value: value as string | boolean,
+                });
                 observed[index] = value;
                 changed = true;
             });
@@ -150,8 +212,9 @@ export class BrowserLiveRevisionStore {
         };
         const attendanceChanged = preserveRestrictedRevisions
             ? false
-            : update(values.attendance, this.observedValues.attendance, this.revisions.attendance);
+            : update("attendance", values.attendance, this.observedValues.attendance, this.revisions.attendance);
         const inspectionChanged = update(
+            "inspection",
             values.inspection,
             this.observedValues.inspection,
             this.revisions.inspection,
@@ -159,6 +222,7 @@ export class BrowserLiveRevisionStore {
         const removedStudentsChanged = preserveRestrictedRevisions
             ? false
             : update(
+                "removedStudents",
                 values.removedStudents,
                 this.observedValues.removedStudents,
                 this.revisions.removedStudents,
@@ -189,6 +253,7 @@ export class BrowserLiveRevisionStore {
             inspection: this.revisions.inspection,
             removedStudents: this.revisions.removedStudents,
             values,
+            changes: this.changes,
         };
         localStorage.setItem(`vex-live-sync-revisions-v1:${this.eventId}`, JSON.stringify(state));
         this.persistedValues = {
@@ -216,6 +281,22 @@ export class BrowserLiveRevisionStore {
         };
     }
 
+    private appendChange(change: LiveSyncChange): void {
+        const existing = this.changes.find((item) => item.id === change.id);
+        if (existing) {
+            if (existing.field !== change.field
+                || existing.index !== change.index
+                || !sameLiveSyncRevision(existing.base, change.base)
+                || !sameLiveSyncRevision(existing.revision, change.revision)
+                || existing.value !== change.value) {
+                throw new Error("A live-sync change ID conflicts with previously stored history.");
+            }
+            return;
+        }
+        this.changes.push(change);
+        if (this.changes.length > 256) this.changes.splice(0, this.changes.length - 256);
+    }
+
     private readPersisted(
         key: string,
         values: LiveStatusValues,
@@ -230,6 +311,7 @@ export class BrowserLiveRevisionStore {
                 const attendance = state.attendance;
                 const inspection = state.inspection;
                 const removedStudents = state.removedStudents;
+                const changes = state.changes;
                 const hasNoRestrictedRevisionHistory = Array.isArray(attendance)
                     && attendance.length === 0
                     && Array.isArray(removedStudents)
@@ -267,6 +349,13 @@ export class BrowserLiveRevisionStore {
                     core.showErrorPopup("Saved live-sync revision state was invalid and has been cleared.");
                     return null;
                 }
+                if (changes !== undefined && !isLiveSyncChanges(changes, {
+                    attendance: hasNoRestrictedRevisionHistory ? 0 : attendance.length,
+                    inspection: inspection.length,
+                    removedStudents: hasNoRestrictedRevisionHistory ? 0 : removedStudents.length,
+                })) {
+                    core.showErrorPopup("Saved live-sync change history was invalid and has been cleared.");
+                }
                 return {
                     v: 1,
                     counter: state.counter as number,
@@ -284,6 +373,11 @@ export class BrowserLiveRevisionStore {
                             removedStudents: [...values.removedStudents],
                         }
                         : state.values,
+                    changes: changes !== undefined && isLiveSyncChanges(changes, {
+                        attendance: hasNoRestrictedRevisionHistory ? 0 : attendance.length,
+                        inspection: inspection.length,
+                        removedStudents: hasNoRestrictedRevisionHistory ? 0 : removedStudents.length,
+                    }) ? changes : [],
                 };
             }
         } catch (revisionError) {

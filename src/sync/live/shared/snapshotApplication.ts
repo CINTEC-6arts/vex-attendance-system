@@ -1,12 +1,23 @@
 import type * as core from "#src/core";
-import { compareLiveSyncRevisions, type LiveSyncStatusRevisions } from "#lib/liveSyncRevision";
+import {
+    compareLiveSyncRevisions,
+    hasLiveSyncCausalPath,
+    type LiveSyncChange,
+    type LiveSyncStatusRevisions,
+} from "#lib/liveSyncRevision";
 import { isRemovedStudentIndices, isSyncDevice, isSyncNotes } from "#lib/syncTypes";
 import type { ClientLiveSyncState } from "#src/sync/live/client/state";
 import type { BrowserLiveRevisionStore } from "#src/sync/live/shared/revisionStore";
 
 type RevisionStore = Pick<
     BrowserLiveRevisionStore,
-    "synchronize" | "getRevision" | "acceptIncomingRevision" | "markObserved" | "persist"
+    | "synchronize"
+    | "getRevision"
+    | "getChanges"
+    | "mergeIncomingChanges"
+    | "acceptIncomingRevision"
+    | "markObserved"
+    | "persist"
 >;
 
 export type LiveSnapshotApplicationDependencies = {
@@ -18,6 +29,7 @@ export type LiveSnapshotApplicationDependencies = {
     getDatasetHash(): Promise<string>;
     mergeEventNotes(notes: core.SyncNotes, sourceDevice: core.SyncDevice): void;
     getSnapshotRevisions(payload: core.ParsedSyncPayload): LiveSyncStatusRevisions;
+    getSnapshotChanges(payload: core.ParsedSyncPayload): LiveSyncChange[];
     applyRemovedStudents(
         indices: number[],
         revisions: LiveSyncStatusRevisions["removedStudents"],
@@ -67,12 +79,15 @@ export function createLiveSnapshotApplier(dependencies: LiveSnapshotApplicationD
         }
         const sourceDevice = payload.d;
         const incomingRevisions = dependencies.getSnapshotRevisions(payload);
+        const incomingChanges = dependencies.getSnapshotChanges(payload);
         const { revisionStore } = dependencies;
         revisionStore.synchronize();
         if (payload.h !== await dependencies.getDatasetHash()) {
             throw new Error("The live sync data.csv fingerprint does not match this device.");
         }
         if (!isCurrent()) return;
+        revisionStore.mergeIncomingChanges(incomingChanges);
+        const knownChanges = revisionStore.getChanges();
         const records = dependencies.getRecords();
         dependencies.mergeEventNotes(payload.n, sourceDevice);
         dependencies.applyRemovedStudents(payload.r, incomingRevisions.removedStudents, sourceDevice);
@@ -98,14 +113,43 @@ export function createLiveSnapshotApplier(dependencies: LiveSnapshotApplicationD
         records.forEach((record, index) => {
             const incoming = incomingStatuses.get(index) || dependencies.getUnprocessedStatus();
             const local = dependencies.getAttendanceStatus(record);
+            const localRevision = revisionStore.getRevision("attendance", index);
             const incomingRevision = incomingRevisions.attendance[index];
             if (!incomingRevision) throw new Error("This live sync contains invalid attendance revisions.");
-            if (compareLiveSyncRevisions(incomingRevision, revisionStore.getRevision("attendance", index)) <= 0) return;
-            if (initialGuest && local !== incoming) {
+            const hasCausalRelation = hasLiveSyncCausalPath(
+                knownChanges,
+                "attendance",
+                index,
+                localRevision,
+                incomingRevision,
+            ) || hasLiveSyncCausalPath(
+                knownChanges,
+                "attendance",
+                index,
+                incomingRevision,
+                localRevision,
+            );
+            const trackedConflict = local !== incoming
+                && localRevision.counter > 0
+                && incomingRevision.counter > 0
+                && !hasCausalRelation;
+            const legacyInitialConflict = initialGuest
+                && local !== incoming
+                && !incomingChanges.some((change) =>
+                    change.field === "attendance"
+                    && change.index === index
+                    && compareLiveSyncRevisions(change.revision, incomingRevision) === 0
+                );
+            const conflict = trackedConflict || legacyInitialConflict;
+            if (initialGuest && conflict) {
                 overridden.push(`${record.name}: ${local} -> ${incoming}`);
                 return;
             }
-            if (local !== incoming) {
+            if (compareLiveSyncRevisions(incomingRevision, localRevision) <= 0) {
+                if (conflict) overridden.push(`${record.name}: ${local} -> ${incoming}`);
+                return;
+            }
+            if (local !== incoming && !initialGuest) {
                 overridden.push(`${record.name}: ${local} -> ${incoming}`);
             }
             revisionStore.acceptIncomingRevision("attendance", index, incomingRevision);

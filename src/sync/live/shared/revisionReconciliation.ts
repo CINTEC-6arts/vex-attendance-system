@@ -4,6 +4,7 @@ import {
     compareLiveSyncRevisions,
     decodeLiveSyncRevisions,
     isLiveSyncMetadata,
+    type LiveSyncChange,
     type LiveSyncRevision,
     type LiveSyncStatusRevisions,
 } from "#lib/liveSyncRevision";
@@ -64,6 +65,14 @@ export function createLiveRevisionReconciliation(
         });
     }
 
+    function getSnapshotChanges(payload: core.ParsedSyncPayload): LiveSyncChange[] {
+        if ((payload.m !== "permissive" && payload.m !== "confidential")
+            || !isLiveSyncMetadata(payload.live, getLiveRevisionLengths(payload.m))) {
+            throw new Error("The live sync snapshot does not contain valid revisions.");
+        }
+        return payload.live.changes || [];
+    }
+
     function applyInspectionStatuses(
         value: string | undefined,
         incomingRevisions: LiveSyncRevision[],
@@ -117,6 +126,7 @@ export function createLiveRevisionReconciliation(
     return {
         getLiveRevisionLengths,
         getSnapshotRevisions,
+        getSnapshotChanges,
         applyInspectionStatuses,
         applyRemovedStudents,
     };

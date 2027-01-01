@@ -4,6 +4,7 @@ type PendingSyncChoice = {
     record: core.RecordEntry;
     incoming: core.AttendanceStatus;
     sourceDevice: core.SyncDevice;
+    source: "qr-sync" | "live-sync";
 };
 
 export type SyncConflictReviewDependencies = {
@@ -20,10 +21,11 @@ export type SyncConflictReviewDependencies = {
     reviewDialog: HTMLDialogElement;
     child<T extends Element>(parent: Element, selector: string): T;
     getAttendanceStatus(record: core.RecordEntry): core.AttendanceStatus;
+    recordLiveAttendanceResolution(record: core.RecordEntry): void;
     setAttendanceStatus(
         record: core.RecordEntry,
         status: core.AttendanceStatus,
-        source: "qr-sync",
+        source: "qr-sync" | "live-sync",
         sourceDevice: core.SyncDevice,
     ): void;
     attendanceKey(record: core.RecordEntry): string;
@@ -33,7 +35,12 @@ export type SyncConflictReviewDependencies = {
 
 export type SyncConflictReviewController = {
     clear(): void;
-    add(record: core.RecordEntry, incoming: core.AttendanceStatus, sourceDevice: core.SyncDevice): void;
+    add(
+        record: core.RecordEntry,
+        incoming: core.AttendanceStatus,
+        sourceDevice: core.SyncDevice,
+        source?: "qr-sync" | "live-sync",
+    ): void;
     hasConflicts(): boolean;
     render(importedCounts: Map<core.AttendanceStatus, number>, importedCount: number, liveInitial: boolean): void;
     applySelected(): number;
@@ -48,8 +55,18 @@ export function createSyncConflictReview(
         pendingChoices.clear();
     }
 
-    function add(record: core.RecordEntry, incoming: core.AttendanceStatus, sourceDevice: core.SyncDevice): void {
-        pendingChoices.set(dependencies.attendanceKey(record), { record, incoming, sourceDevice });
+    function add(
+        record: core.RecordEntry,
+        incoming: core.AttendanceStatus,
+        sourceDevice: core.SyncDevice,
+        source: "qr-sync" | "live-sync" = "qr-sync",
+    ): void {
+        pendingChoices.set(dependencies.attendanceKey(record), {
+            record,
+            incoming,
+            sourceDevice,
+            source,
+        });
     }
 
     function render(importedCounts: Map<core.AttendanceStatus, number>, importedCount: number, liveInitial: boolean): void {
@@ -93,7 +110,7 @@ export function createSyncConflictReview(
             const choiceButtons = row.querySelectorAll<HTMLButtonElement>(".sync-choice-button");
             const options: Array<[string, core.AttendanceStatus, string]> = [
                 ["local", local, "This device"],
-                ["incoming", choice.incoming, "Scanned device"],
+                ["incoming", choice.incoming, "Other device"],
             ];
             options.forEach(([source, status, label], index) => {
                 const button = choiceButtons[index];
@@ -140,7 +157,10 @@ export function createSyncConflictReview(
                 const choice = pendingChoices.get(button.dataset.syncChoice || "");
                 const status = button.dataset.syncStatus;
                 if (!choice || !status || !dependencies.isAttendanceStatus(status)) return;
-                dependencies.setAttendanceStatus(choice.record, status, "qr-sync", choice.sourceDevice);
+                dependencies.setAttendanceStatus(choice.record, status, choice.source, choice.sourceDevice);
+                if (choice.source === "live-sync") {
+                    dependencies.recordLiveAttendanceResolution(choice.record);
+                }
                 appliedCount += 1;
             });
         return appliedCount;
