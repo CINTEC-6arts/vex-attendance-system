@@ -2,6 +2,7 @@ import * as QRCode from "qrcode";
 import * as core from "#src/core";
 import * as app from "#src/app";
 import { BrowserSyncCamera } from "#src/sync/browserCamera";
+import { bindSyncUi } from "#src/sync/uiBindings";
 import { BrowserLiveSessionStore, LiveSyncRole, type PersistedHostPeer } from "#src/sync/liveSessionStore";
 import { BrowserLiveRevisionStore } from "#src/sync/liveRevisionStore";
 import { unpackInspectionStatuses } from "#lib/inspectionSync";
@@ -2405,127 +2406,6 @@ async function applySyncPayload(
     }
 }
 
-core.hostWebRTCButton.addEventListener("click", () => {
-    void createLiveHostOffer().catch((liveError) => {
-        setLiveSyncStatus("Live sync could not start");
-        core.showErrorPopup(liveError instanceof Error ? liveError.message : String(liveError));
-    });
-});
-core.joinWebRTCButton.addEventListener("click", () => {
-    liveRole = LiveSyncRole.CLIENT;
-    persistLiveSession();
-    core.hostWebRTCButton.disabled = true;
-    core.joinWebRTCButton.disabled = true;
-    core.disconnectWebRTCButton.disabled = false;
-    core.regenerateLiveQrButton.hidden = true;
-    updateLivePairingPresentation();
-    if (livePairingMethod === "manual") {
-        setLiveSyncStatus("Paste the host's WebRTC offer");
-        core.liveSyncMessage.textContent = "Paste the host's offer below.";
-        return;
-    }
-    setLiveSyncStatus("Scan a host live-sync QR code");
-    core.liveSyncMessage.textContent = "Scanning for a host live-sync offer.";
-    void applyLivePairingMethod().catch((liveError) => {
-        resetFailedLiveJoin();
-        core.showErrorPopup(liveError instanceof Error ? liveError.message : String(liveError));
-    });
-});
-core.livePairingMethodInputs.forEach((input) => {
-    input.addEventListener("change", () => {
-        if (!input.checked) return;
-        livePairingMethod = input.value === "manual" ? "manual" : "qr";
-        void applyLivePairingMethod().catch((syncError) => {
-            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-        });
-    });
-});
-core.liveClientOfferForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    void handleManualLiveSignal(core.liveClientOfferText.value, LiveSyncRole.CLIENT).catch((syncError) => {
-        core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-    });
-});
-core.liveHostAnswerForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    void handleManualLiveSignal(core.liveHostAnswerText.value, LiveSyncRole.HOST).then(() => {
-        core.liveHostAnswerText.value = "";
-    }).catch((syncError) => {
-        core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-    });
-});
-core.copyLiveHostOfferButton.addEventListener("click", () => {
-    void copyLiveSignal(core.liveHostOfferText, "offer");
-});
-core.generateLiveManualOfferButton.addEventListener("click", () => {
-    void createLiveHostOffer().catch((liveError) => {
-        core.showErrorPopup(liveError instanceof Error ? liveError.message : String(liveError));
-    });
-});
-core.copyLiveClientAnswerButton.addEventListener("click", () => {
-    void copyLiveSignal(core.liveClientAnswerText, "answer");
-});
-core.deviceNameInput.addEventListener("change", () => {
-    if (!core.setDeviceName(core.deviceNameInput.value)) return;
-    const channel = clientChannel;
-    if (liveRole === LiveSyncRole.CLIENT) {
-        if (clientDeviceNameSent && channel?.readyState === "open") {
-            sendClientDeviceName(channel, true);
-        }
-        return;
-    }
-    if (liveRole === LiveSyncRole.HOST) {
-        hostPeerNamesAnnounced.forEach((session) => {
-            const hostChannel = hostChannels.get(session);
-            if (hostChannel) sendHostDeviceName(session, hostChannel);
-        });
-    }
-});
-core.disconnectWebRTCButton.addEventListener("click", disconnectLiveSync);
-core.liveSyncIndicator.addEventListener("click", () => {
-    if (liveRole === LiveSyncRole.HOST) {
-        renderLiveHostPeers();
-        if (!core.liveHostPeerDialog.open) core.liveHostPeerDialog.showModal();
-    } else if (liveRole === LiveSyncRole.CLIENT) {
-        const hostDeviceId = clientHostSyncState?.deviceId || liveClientHostDeviceId;
-        showLiveSyncNotice(
-            hostDeviceId
-                ? `Connected to ${describeLivePeer("Host", hostDeviceId, liveClientHostDeviceName)}.`
-                : "This device is connected to its live-sync host.",
-            "info",
-            "lan",
-        );
-    }
-});
-core.closeLiveHostPeersButton.addEventListener("click", () => core.liveHostPeerDialog.close());
-core.liveHostPeerList.addEventListener("click", (event) => {
-    const target = event.target;
-    if (!(target instanceof Element)) return;
-    const button = target.closest<HTMLButtonElement>("button[data-peer-action]");
-    const session = button?.dataset.peerSession;
-    if (!button || !session) return;
-    if (button.dataset.peerAction === "kick") {
-        void kickLiveHostPeer(session).catch((kickError) => {
-            core.showErrorPopup(kickError instanceof Error ? kickError.message : String(kickError));
-        });
-    } else if (button.dataset.peerAction === "downgrade") {
-        try {
-            downgradeLiveHostPeer(session);
-        } catch (downgradeError) {
-            core.showErrorPopup(downgradeError instanceof Error ? downgradeError.message : String(downgradeError));
-        }
-    }
-});
-core.liveHostPeerDialog.addEventListener("cancel", () => core.liveHostPeerDialog.close());
-core.regenerateLiveQrButton.addEventListener("click", () => {
-    void createLiveHostOffer().catch((liveError) => {
-        core.showErrorPopup(liveError instanceof Error ? liveError.message : String(liveError));
-    });
-});
-core.syncAttendanceButton.addEventListener("click", () => {
-    core.syncMethodDialog.showModal();
-});
-
 async function openQrSync(): Promise<void> {
     core.syncMethodDialog.close();
     core.syncMessage.textContent = "Preparing sync QR code and camera...";
@@ -2647,97 +2527,117 @@ async function openLiveSync(): Promise<void> {
     await applyLivePairingMethod();
 }
 
-core.chooseQrSyncButton.addEventListener("click", () => {
-    void openQrSync().catch((syncError) => {
-        core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-    });
-});
-core.chooseLiveSyncButton.addEventListener("click", () => {
-    void openLiveSync().catch((syncError) => {
-        core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-    });
-});
-core.cameraSelect.addEventListener("change", () => {
-    void startSyncCamera(core.cameraSelect.value).catch((scanError) => {
-        core.showErrorPopup(scanError instanceof Error ? scanError.message : String(scanError));
-    });
-});
-core.liveCameraSelect.addEventListener("change", () => {
-    void startSyncCamera(core.liveCameraSelect.value, core.liveSyncVideo, core.liveCameraSelect, core.liveCameraSelectWrap, true).catch((scanError) => {
-        core.showErrorPopup(scanError instanceof Error ? scanError.message : String(scanError));
-    });
-});
-core.closeSyncButton.addEventListener("click", closeSyncDialog);
-core.syncDialog.addEventListener("cancel", closeSyncDialog);
-core.backQrSyncButton.addEventListener("click", () => backToSyncMethods(true));
-core.closeSyncMethodButton.addEventListener("click", () => core.syncMethodDialog.close());
-core.syncMethodDialog.addEventListener("cancel", () => core.syncMethodDialog.close());
-core.closeLiveSyncButton.addEventListener("click", closeLiveSyncDialog);
-core.liveSyncDialog.addEventListener("cancel", closeLiveSyncDialog);
-core.backLiveSyncButton.addEventListener("click", () => backToSyncMethods(false));
-core.closeLiveSyncSuccessButton.addEventListener("click", () => core.liveSyncSuccessDialog.close());
-core.liveSyncSuccessDialog.addEventListener("cancel", () => core.liveSyncSuccessDialog.close());
-core.liveConflictPendingDialog.addEventListener("cancel", (event) => event.preventDefault());
-core.closeSyncReviewButton.addEventListener("click", () => core.syncReviewDialog.close());
-core.closeErrorButton.addEventListener("click", () => {
-    if (!core.errorDialogActions.hidden) {
-        void app.cancelCurrentEventPassword();
-    } else {
+bindSyncUi({
+    host: () => createLiveHostOffer().catch((liveError) => {
+        setLiveSyncStatus("Live sync could not start");
+        core.showErrorPopup(liveError instanceof Error ? liveError.message : String(liveError));
+    }),
+    join: () => {
+        liveRole = LiveSyncRole.CLIENT;
+        persistLiveSession();
+        core.hostWebRTCButton.disabled = true;
+        core.joinWebRTCButton.disabled = true;
+        core.disconnectWebRTCButton.disabled = false;
+        core.regenerateLiveQrButton.hidden = true;
+        updateLivePairingPresentation();
+        if (livePairingMethod === "manual") {
+            setLiveSyncStatus("Paste the host's WebRTC offer");
+            core.liveSyncMessage.textContent = "Paste the host's offer below.";
+            return;
+        }
+        setLiveSyncStatus("Scan a host live-sync QR code");
+        core.liveSyncMessage.textContent = "Scanning for a host live-sync offer.";
+        return applyLivePairingMethod().catch((liveError) => {
+            resetFailedLiveJoin();
+            throw liveError;
+        });
+    },
+    pairingMethodChanged: async (method) => {
+        livePairingMethod = method;
+        await applyLivePairingMethod();
+    },
+    submitClientOffer: (signal) => handleManualLiveSignal(signal, LiveSyncRole.CLIENT),
+    submitHostAnswer: (signal) => handleManualLiveSignal(signal, LiveSyncRole.HOST),
+    copyHostOffer: () => copyLiveSignal(core.liveHostOfferText, "offer"),
+    generateManualOffer: () => createLiveHostOffer(),
+    copyClientAnswer: () => copyLiveSignal(core.liveClientAnswerText, "answer"),
+    deviceNameChanged: (name) => {
+        if (!core.setDeviceName(name)) return;
+        const channel = clientChannel;
+        if (liveRole === LiveSyncRole.CLIENT) {
+            if (clientDeviceNameSent && channel?.readyState === "open") {
+                sendClientDeviceName(channel, true);
+            }
+            return;
+        }
+        if (liveRole === LiveSyncRole.HOST) {
+            hostPeerNamesAnnounced.forEach((session) => {
+                const hostChannel = hostChannels.get(session);
+                if (hostChannel) sendHostDeviceName(session, hostChannel);
+            });
+        }
+    },
+    disconnect: disconnectLiveSync,
+    liveIndicatorClicked: () => {
+        if (liveRole === LiveSyncRole.HOST) {
+            renderLiveHostPeers();
+            if (!core.liveHostPeerDialog.open) core.liveHostPeerDialog.showModal();
+        } else if (liveRole === LiveSyncRole.CLIENT) {
+            const hostDeviceId = clientHostSyncState?.deviceId || liveClientHostDeviceId;
+            showLiveSyncNotice(
+                hostDeviceId
+                    ? `Connected to ${describeLivePeer("Host", hostDeviceId, liveClientHostDeviceName)}.`
+                    : "This device is connected to its live-sync host.",
+                "info",
+                "lan",
+            );
+        }
+    },
+    peerAction: (action, session) => action === "kick"
+        ? kickLiveHostPeer(session)
+        : downgradeLiveHostPeer(session),
+    regenerateLiveOffer: () => createLiveHostOffer(),
+    openSyncMethods: () => core.syncMethodDialog.showModal(),
+    chooseQrSync: openQrSync,
+    chooseLiveSync: openLiveSync,
+    cameraChanged: (live, deviceId) => live
+        ? startSyncCamera(deviceId, core.liveSyncVideo, core.liveCameraSelect, core.liveCameraSelectWrap, true)
+        : startSyncCamera(deviceId),
+    closeSync: closeSyncDialog,
+    backToMethods: backToSyncMethods,
+    closeLiveSync: closeLiveSyncDialog,
+    closeError: () => {
+        if (!core.errorDialogActions.hidden) {
+            void app.cancelCurrentEventPassword();
+        } else {
+            core.errorDialog.close();
+        }
+    },
+    retryError: () => {
         core.errorDialog.close();
-    }
-});
-core.retryErrorButton.addEventListener("click", () => {
-    core.errorDialog.close();
-    void app.retryCurrentEventPassword();
-});
-core.cancelErrorButton.addEventListener("click", () => {
-    void app.cancelCurrentEventPassword();
-});
-core.errorDialog.addEventListener("cancel", (event) => {
-    if (!core.errorDialogActions.hidden) {
-        event.preventDefault();
+        void app.retryCurrentEventPassword();
+    },
+    cancelError: () => {
         void app.cancelCurrentEventPassword();
-    } else {
-        core.errorDialog.close();
-    }
-});
-core.applySyncReviewButton.addEventListener("click", async () => {
-    let appliedCount = 0;
-    core.syncReviewList.querySelectorAll<HTMLButtonElement>(".sync-choice-button[aria-pressed='true']").forEach((button) => {
-        const choice = pendingSyncChoices.get(button.dataset.syncChoice || "");
-        const status = button.dataset.syncStatus;
-        if (!choice || !status || !core.isAttendanceStatus(status)) return;
-        core.setAttendanceStatus(choice.record, status, "qr-sync", choice.sourceDevice);
-        appliedCount += 1;
-    });
-    core.saveAttendance();
-    core.renderPreservingScrollCallback();
-    pendingSyncChoices.clear();
-    discrepancies.clear();
-    core.syncReviewDialog.close();
-    core.syncMessage.textContent = `Applied ${appliedCount} reviewed status${appliedCount === 1 ? "" : "es"}.`;
-    if (core.syncDialog.open) await refreshSyncQr();
-    if (liveRole === LiveSyncRole.HOST) await broadcastLiveSnapshot();
-});
-const chooseAllSyncSource = (source: "local" | "incoming"): void => {
-    core.syncReviewList.querySelectorAll<HTMLButtonElement>(".sync-choice-button").forEach((button) => {
-        button.setAttribute("aria-pressed", button.dataset.syncSource === source ? "true" : "false");
-    });
-};
-core.syncReviewList.addEventListener("click", (event) => {
-    const target = event.target as Element;
-    const bulkButton = target.closest<HTMLButtonElement>(".sync-bulk-button");
-    if (bulkButton) {
-        chooseAllSyncSource(bulkButton.id === "choose-local-all" ? "local" : "incoming");
-        return;
-    }
-    const button = target.closest<HTMLButtonElement>(".sync-choice-button");
-    if (!button) return;
-    const key = button.dataset.syncChoice;
-    if (!key) return;
-    core.syncReviewList.querySelectorAll<HTMLButtonElement>(`.sync-choice-button[data-sync-choice="${CSS.escape(key)}"]`).forEach((option) => {
-        option.setAttribute("aria-pressed", option === button ? "true" : "false");
-    });
+    },
+    applySyncReview: async () => {
+        let appliedCount = 0;
+        core.syncReviewList.querySelectorAll<HTMLButtonElement>(".sync-choice-button[aria-pressed='true']").forEach((button) => {
+            const choice = pendingSyncChoices.get(button.dataset.syncChoice || "");
+            const status = button.dataset.syncStatus;
+            if (!choice || !status || !core.isAttendanceStatus(status)) return;
+            core.setAttendanceStatus(choice.record, status, "qr-sync", choice.sourceDevice);
+            appliedCount += 1;
+        });
+        core.saveAttendance();
+        core.renderPreservingScrollCallback();
+        pendingSyncChoices.clear();
+        discrepancies.clear();
+        core.syncReviewDialog.close();
+        core.syncMessage.textContent = `Applied ${appliedCount} reviewed status${appliedCount === 1 ? "" : "es"}.`;
+        if (core.syncDialog.open) await refreshSyncQr();
+        if (liveRole === LiveSyncRole.HOST) await broadcastLiveSnapshot();
+    },
 });
 
 
