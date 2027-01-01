@@ -5,6 +5,7 @@ import { BrowserSyncCamera } from "#src/sync/browserCamera";
 import { packInspectionStatuses, unpackInspectionStatuses } from "#lib/inspectionSync";
 import { createLiveSyncProof, verifyLiveSyncProof } from "#lib/liveSyncAuth";
 import { createPermissiveLiveSnapshot } from "#lib/liveSyncPayload";
+import { isSyncDevice, isSyncNotes } from "#lib/syncTypes";
 import {
     compareLiveSyncRevisions,
     decodeLiveSyncRevisions,
@@ -20,7 +21,11 @@ import {
     encodeLiveSignalPayload,
     type LiveSignalDescription,
 } from "#lib/liveSignal";
-import { getLiveSyncDataTier, type LivePeerSyncState } from "#lib/liveSyncState";
+import {
+    getLiveSyncDataTier,
+    parseLivePeerSyncState as parseLivePeerSyncStateJson,
+    type LivePeerSyncState,
+} from "#lib/liveSyncState";
 import { countRecentLiveSyncHeartbeats } from "#lib/liveSyncPresence";
 import {
     countDeferredLiveSyncSnapshots,
@@ -188,33 +193,6 @@ const pendingSyncChoices = new Map<string, {
     incoming: core.AttendanceStatus;
     sourceDevice: core.SyncDevice | null;
 }>();
-
-function isSyncDevice(value: unknown): value is core.SyncDevice {
-    if (!value || typeof value !== "object") return false;
-    const device = value as { id?: unknown; role?: unknown };
-    return typeof device.id === "string"
-        && (device.role === "hub" || device.role === "device");
-}
-
-function isSyncNotes(value: unknown): value is core.SyncNotes {
-    if (!value || typeof value !== "object") return false;
-    const notes = value as { teams?: unknown; students?: unknown };
-    const isEntry = (entry: unknown): entry is core.NoteEntry => {
-        if (!entry || typeof entry !== "object") return false;
-        const note = entry as Partial<core.NoteEntry>;
-        return typeof note.eventId === "string"
-            && typeof note.teamCode === "string"
-            && (note.division === core.Division.ES || note.division === core.Division.MS)
-            && typeof note.note === "string"
-            && typeof note.updatedAt === "string"
-            && typeof note.deviceId === "string"
-            && (note.studentName === undefined || typeof note.studentName === "string");
-    };
-    return Array.isArray(notes.teams)
-        && notes.teams.every(isEntry)
-        && Array.isArray(notes.students)
-        && notes.students.every(isEntry);
-}
 
 function requireConfidentialAccess(): void {
     if (core.state.accessLevel !== "confidential") {
@@ -604,33 +582,8 @@ async function getLivePeerSyncState(): Promise<LivePeerSyncState> {
     };
 }
 
-function isLivePeerSyncState(value: unknown): value is LivePeerSyncState {
-    if (!value || typeof value !== "object") return false;
-    const state = value as Partial<LivePeerSyncState>;
-    return state.v === 1
-        && typeof state.deviceId === "string"
-        && state.deviceId.length > 0
-        && state.deviceId.length <= 128
-        && (state.eventId === null || typeof state.eventId === "string")
-        && (state.eventId === null || state.eventId.length <= 128)
-        && (state.accessLevel === null || state.accessLevel === "confidential" || state.accessLevel === "permissive")
-        && typeof state.proofRequired === "boolean"
-        && (state.datasetHash === null
-            || (typeof state.datasetHash === "string" && state.datasetHash.length <= 256))
-        && (state.inspectionHash === null
-            || (typeof state.inspectionHash === "string" && state.inspectionHash.length <= 256))
-        && (state.sessionId === undefined || typeof state.sessionId === "string");
-}
-
 function parseLivePeerSyncState(message: string): LivePeerSyncState {
-    let value: unknown;
-    try {
-        value = JSON.parse(message.slice(liveSyncStatePrefix.length));
-    } catch {
-        throw new Error("The connected device sent invalid sync information.");
-    }
-    if (!isLivePeerSyncState(value)) throw new Error("The connected device sent invalid sync information.");
-    return value;
+    return parseLivePeerSyncStateJson(message.slice(liveSyncStatePrefix.length));
 }
 
 function updateLivePairingPresentation(): void {

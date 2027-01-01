@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { getLiveSyncDataTier, type LivePeerSyncState } from "#lib/liveSyncState";
+import {
+    getLiveSyncDataTier,
+    isLivePeerSyncState,
+    parseLivePeerSyncState,
+    type LivePeerSyncState,
+} from "#lib/liveSyncState";
 
 function state(
     accessLevel: LivePeerSyncState["accessLevel"],
@@ -63,4 +68,20 @@ test("live data sync resumes across a client access downgrade and upgrade", () =
     expect(getLiveSyncDataTier(confidential, permissive)).toBe("permissive");
     expect(getLiveSyncDataTier(permissive, confidential)).toBe("permissive");
     expect(getLiveSyncDataTier(confidential, confidential)).toBe("confidential");
+});
+
+test("live peer sync state validation enforces bounded identity and fingerprint fields", () => {
+    const valid = state("confidential", "full", "inspection");
+    expect(isLivePeerSyncState(valid)).toBe(true);
+    expect(isLivePeerSyncState({ ...valid, deviceId: "d".repeat(129) })).toBe(false);
+    expect(isLivePeerSyncState({ ...valid, datasetHash: "h".repeat(257) })).toBe(false);
+    expect(isLivePeerSyncState({ ...valid, sessionId: 3 })).toBe(false);
+});
+
+test("live peer sync state parser rejects malformed and invalid messages", () => {
+    const valid = state("permissive", null, "inspection");
+    expect(parseLivePeerSyncState(JSON.stringify(valid))).toEqual(valid);
+    expect(() => parseLivePeerSyncState("{")).toThrow("The connected device sent invalid sync information.");
+    expect(() => parseLivePeerSyncState(JSON.stringify({ ...valid, proofRequired: "no" })))
+        .toThrow("The connected device sent invalid sync information.");
 });

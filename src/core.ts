@@ -1,8 +1,22 @@
 
 import { createChangelogEntry, type ChangelogChange, type ChangelogEntry } from "#lib/changelog";
-import type { LiveSyncMetadata } from "#lib/liveSyncRevision";
 import { mergeNoteEntries, type NoteEntry } from "#lib/notes";
 import { removedStudentKey } from "#lib/removedStudents";
+import type {
+    AccessLevel,
+    ParsedSyncPayload,
+    SyncDevice,
+    SyncNotes,
+    SyncPayload,
+} from "#lib/syncTypes";
+
+export type {
+    AccessLevel,
+    ParsedSyncPayload,
+    SyncDevice,
+    SyncNotes,
+    SyncPayload,
+} from "#lib/syncTypes";
 
 declare global {
     interface BarcodeDetectorOptions {
@@ -53,42 +67,9 @@ export type InspectionTeam = {
     organisation: string;
 };
 export type { NoteEntry } from "#lib/notes";
-export type SyncNotes = {
-    teams: NoteEntry[];
-    students: NoteEntry[];
-};
-export type AccessLevel = "confidential" | "permissive";
 export type EventDefinition = {
     id: string;
     label: string;
-};
-export type SyncPayload = {
-    v: 6;
-    m: AccessLevel;
-    e: string;
-    h: string;
-    s: string;
-    i: string;
-    r: number[];
-    d: SyncDevice;
-    n: SyncNotes;
-    live?: LiveSyncMetadata;
-};
-export type SyncDevice = {
-    id: string;
-    role: "hub" | "device";
-};
-export type ParsedSyncPayload = {
-    v?: 6;
-    m?: AccessLevel;
-    e?: string;
-    h?: string;
-    s?: string;
-    i?: string;
-    r?: number[];
-    d?: SyncDevice;
-    n?: SyncNotes;
-    live?: LiveSyncMetadata;
 };
 export let events: EventDefinition[] = [];
 

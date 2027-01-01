@@ -1,4 +1,4 @@
-import type { SyncPayload } from "#src/core";
+import type { SyncPayload } from "#lib/syncTypes";
 
 export function createPermissiveLiveSnapshot(
     payload: SyncPayload,
