@@ -48,6 +48,25 @@ import {
 } from "#lib/liveSyncState";
 import { countRecentLiveSyncHeartbeats } from "#lib/liveSyncPresence";
 import {
+    liveAckPrefix,
+    liveAuthChallengePrefix,
+    liveAuthResponsePrefix,
+    liveDeferredAckPrefix,
+    liveDeferredSnapshotPrefix,
+    liveDeferredStatusPrefix,
+    liveDeviceCountPrefix,
+    liveDeviceNamePrefix,
+    liveForcePermissiveMessage,
+    liveHeartbeatMessage,
+    liveKeepAlivePrefix,
+    livePongMessage,
+    liveProbeMessage,
+    liveResyncRequestMessage,
+    liveSnapshotPrefix,
+    liveSyncStatePrefix,
+    parseLiveSyncMessage,
+} from "#lib/liveSyncMessage";
+import {
     countDeferredLiveSyncSnapshots,
     createDeferredLiveSyncEnvelopeId,
     decryptDeferredLiveSyncSnapshot,
@@ -376,23 +395,6 @@ async function refreshSyncQr(): Promise<void> {
     const payload = await createSyncPayload(liveRole === LiveSyncRole.HOST ? "hub" : "device");
     await QRCode.toCanvas(core.syncCanvas, payload, { errorCorrectionLevel: "M", margin: 2, width: 320 });
 }
-
-const liveSnapshotPrefix = "vex-sync:";
-const liveSyncStatePrefix = "vex-state:";
-const liveDeviceNamePrefix = "vex-name:";
-const liveKeepAlivePrefix = "vex-live:";
-const liveAuthChallengePrefix = "vex-auth-challenge:";
-const liveAuthResponsePrefix = "vex-auth-response:";
-const liveForcePermissiveMessage = "vex-access:force-permissive";
-const liveHeartbeatMessage = `${liveKeepAlivePrefix}heartbeat`;
-const liveProbeMessage = `${liveKeepAlivePrefix}probe`;
-const livePongMessage = `${liveKeepAlivePrefix}pong`;
-const liveResyncRequestMessage = `${liveKeepAlivePrefix}resync`;
-const liveAckPrefix = `${liveKeepAlivePrefix}ack:`;
-const liveDeviceCountPrefix = "vex-devices:";
-const liveDeferredSnapshotPrefix = "vex-deferred:";
-const liveDeferredAckPrefix = "vex-deferred-ack:";
-const liveDeferredStatusPrefix = "vex-deferred-status:";
 
 function setLiveSyncStatus(message: string, connected: boolean = false): void {
     core.liveSyncStatus.textContent = message;
@@ -1605,131 +1607,132 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
         }
     });
     bindWebRtcDataChannelEvent(channel, "message", (message) => {
-        if (message.startsWith(liveAuthChallengePrefix) || message.startsWith(liveAuthResponsePrefix)) {
-            void handleHostAuthMessage(session, channel, message).catch((authError) => {
-                core.showErrorPopup(authError instanceof Error ? authError.message : String(authError));
-            });
+        handleHostChannelMessage(session, channel, message);
+    });
+}
+
+function handleHostChannelMessage(session: string, channel: RTCDataChannel, message: string): void {
+    const parsedMessage = parseLiveSyncMessage(message);
+    if (parsedMessage.type === "auth") {
+        void handleHostAuthMessage(session, channel, message).catch((authError) => {
+            core.showErrorPopup(authError instanceof Error ? authError.message : String(authError));
+        });
+        return;
+    }
+    if (parsedMessage.type === "resync-request") {
+        void syncLiveHostPeer(session).catch((syncError) => {
+            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+        });
+        return;
+    }
+    if (parsedMessage.type === "ack") {
+        const sequence = Number(parsedMessage.sequence);
+        if (Number.isSafeInteger(sequence) && sequence > 0
+            && sequence <= (hostSendSequences.get(session) || 0)) {
+            hostAcknowledgedSequences.set(
+                session,
+                Math.max(hostAcknowledgedSequences.get(session) || 0, sequence),
+            );
+        }
+        return;
+    }
+    if (parsedMessage.type === "device-name") {
+        const deviceName = parsedMessage.name.trim();
+        const deviceId = hostPeerDeviceIds.get(session);
+        if (!deviceId || !deviceName || deviceName.length > 40) {
+            core.showErrorPopup("The connected device sent an invalid device name.");
             return;
         }
-        if (message === liveResyncRequestMessage) {
+        const previousName = persistedHostPeers.get(deviceId)?.deviceName;
+        rememberHostPeer(deviceId, deviceName);
+        hostPeerNamesAnnounced.add(session);
+        sendHostDeviceName(session, channel);
+        renderLiveHostPeers();
+        if (previousName !== deviceName) {
+            showLiveSyncNotice(
+                previousName
+                    ? `${describeLivePeer("Client", deviceId, deviceName)} updated its name.`
+                    : `${describeLivePeer("Client", deviceId, deviceName)} connected to live sync.`,
+                "info",
+                "person",
+            );
+        }
+        return;
+    }
+    if (parsedMessage.type === "sync-state") {
+        try {
+            const remoteState = parseLivePeerSyncState(parsedMessage.message);
+            const previousDeviceId = hostPeerDeviceIds.get(session);
+            if (previousDeviceId && previousDeviceId !== remoteState.deviceId) {
+                hostPeerAuthenticatedEvents.delete(session);
+                hostAuthChallenges.delete(session);
+                hostForcedPermissiveAcknowledged.delete(session);
+                hostPeerNamesAnnounced.delete(session);
+            }
+            hostPeerSyncStates.set(session, remoteState);
+            hostPeerDeviceIds.set(session, remoteState.deviceId);
+            const persistedPeer = rememberHostPeer(remoteState.deviceId);
+            if (remoteState.eventId) {
+                void countDeferredLiveSyncSnapshots("inbox", remoteState.eventId)
+                    .then((pendingCount) => broadcastDeferredQueueStatus(remoteState.eventId || "", pendingCount))
+                    .catch((syncError) => {
+                        core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+                    });
+            }
+            hostPeerForcedPermissive.set(session, persistedPeer.forcedPermissive);
+            if (persistedPeer.forcedPermissive
+                && remoteState.eventId === core.state.eventId
+                && remoteState.accessLevel === "permissive") {
+                hostForcedPermissiveAcknowledged.add(session);
+            }
+            const canReauthWithoutProof = persistedPeer.forcedPermissive
+                && hostForcedPermissiveAcknowledged.has(session)
+                && remoteState.eventId === core.state.eventId
+                && remoteState.accessLevel === "confidential"
+                && !remoteState.proofRequired
+                && !core.state.liveSyncProofRequired
+                && core.state.accessLevel === "confidential";
+            if (canReauthWithoutProof) {
+                persistedPeer.forcedPermissive = false;
+                persistedHostPeers.set(remoteState.deviceId, persistedPeer);
+                hostPeerForcedPermissive.set(session, false);
+                hostForcedPermissiveAcknowledged.delete(session);
+                persistLiveSession();
+            } else if (persistedPeer.forcedPermissive
+                && !hostForcedPermissiveAcknowledged.has(session)
+                && channel.readyState === "open") {
+                channel.send(liveForcePermissiveMessage);
+            }
+            renderLiveHostPeers();
             void syncLiveHostPeer(session).catch((syncError) => {
                 core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
             });
-            return;
+        } catch (syncError) {
+            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
         }
-        if (message.startsWith(liveAckPrefix)) {
-            const sequence = Number(message.slice(liveAckPrefix.length));
-            if (Number.isSafeInteger(sequence) && sequence > 0
-                && sequence <= (hostSendSequences.get(session) || 0)) {
-                hostAcknowledgedSequences.set(
-                    session,
-                    Math.max(hostAcknowledgedSequences.get(session) || 0, sequence),
-                );
-            }
-            return;
-        }
-        if (message.startsWith(liveDeviceNamePrefix)) {
-            const deviceName = message.slice(liveDeviceNamePrefix.length).trim();
-            const deviceId = hostPeerDeviceIds.get(session);
-            if (!deviceId || !deviceName || deviceName.length > 40) {
-                core.showErrorPopup("The connected device sent an invalid device name.");
-                return;
-            }
-            const previousName = persistedHostPeers.get(deviceId)?.deviceName;
-            rememberHostPeer(deviceId, deviceName);
-            hostPeerNamesAnnounced.add(session);
-            sendHostDeviceName(session, channel);
-            renderLiveHostPeers();
-            if (previousName !== deviceName) {
-                showLiveSyncNotice(
-                    previousName
-                        ? `${describeLivePeer("Client", deviceId, deviceName)} updated its name.`
-                        : `${describeLivePeer("Client", deviceId, deviceName)} connected to live sync.`,
-                    "info",
-                    "person",
-                );
-            }
-            return;
-        }
-        if (message.startsWith(liveSyncStatePrefix)) {
-            try {
-                const remoteState = parseLivePeerSyncState(message);
-                const previousDeviceId = hostPeerDeviceIds.get(session);
-                if (previousDeviceId && previousDeviceId !== remoteState.deviceId) {
-                    hostPeerAuthenticatedEvents.delete(session);
-                    hostAuthChallenges.delete(session);
-                    hostForcedPermissiveAcknowledged.delete(session);
-                    hostPeerNamesAnnounced.delete(session);
-                }
-                hostPeerSyncStates.set(session, remoteState);
-                hostPeerDeviceIds.set(session, remoteState.deviceId);
-                const persistedPeer = rememberHostPeer(remoteState.deviceId);
-                if (remoteState.eventId) {
-                    void countDeferredLiveSyncSnapshots("inbox", remoteState.eventId)
-                        .then((pendingCount) => broadcastDeferredQueueStatus(remoteState.eventId || "", pendingCount))
-                        .catch((syncError) => {
-                            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-                        });
-                }
-                hostPeerForcedPermissive.set(session, persistedPeer.forcedPermissive);
-                if (persistedPeer.forcedPermissive
-                    && remoteState.eventId === core.state.eventId
-                    && remoteState.accessLevel === "permissive") {
-                    hostForcedPermissiveAcknowledged.add(session);
-                }
-                const canReauthWithoutProof = persistedPeer.forcedPermissive
-                    && hostForcedPermissiveAcknowledged.has(session)
-                    && remoteState.eventId === core.state.eventId
-                    && remoteState.accessLevel === "confidential"
-                    && !remoteState.proofRequired
-                    && !core.state.liveSyncProofRequired
-                    && core.state.accessLevel === "confidential";
-                if (canReauthWithoutProof) {
-                    persistedPeer.forcedPermissive = false;
-                    persistedHostPeers.set(remoteState.deviceId, persistedPeer);
-                    hostPeerForcedPermissive.set(session, false);
-                    hostForcedPermissiveAcknowledged.delete(session);
-                    persistLiveSession();
-                } else if (persistedPeer.forcedPermissive
-                    && !hostForcedPermissiveAcknowledged.has(session)
-                    && channel.readyState === "open") {
-                    channel.send(liveForcePermissiveMessage);
-                }
-                renderLiveHostPeers();
-                void syncLiveHostPeer(session).catch((syncError) => {
-                    core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-                });
-            } catch (syncError) {
-                core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-            }
-            return;
-        }
-        if (message === liveHeartbeatMessage || message === livePongMessage) {
-            recordHostKeepAlive(session);
-            return;
-        }
-        if (message.startsWith(liveKeepAlivePrefix)) return;
-        if (message.startsWith(liveDeferredSnapshotPrefix)) {
-            void handleDeferredSnapshotMessage(
-                session,
-                channel,
-                message.slice(liveDeferredSnapshotPrefix.length),
-            ).catch((syncError) => {
-                core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-            });
-            return;
-        }
-        if (!message.startsWith(liveSnapshotPrefix)) return;
-        const remoteState = hostPeerSyncStates.get(session);
-        queueLiveSnapshot(
-            message.slice(liveSnapshotPrefix.length),
-            remoteState,
-            () => hostChannels.get(session) === channel
-                && hostPeerSyncStates.get(session) === remoteState,
-            session,
-            channel,
-        );
-    });
+        return;
+    }
+    if (parsedMessage.type === "heartbeat" || parsedMessage.type === "pong") {
+        recordHostKeepAlive(session);
+        return;
+    }
+    if (parsedMessage.type === "keepalive" || parsedMessage.type === "probe") return;
+    if (parsedMessage.type === "deferred-snapshot") {
+        void handleDeferredSnapshotMessage(session, channel, parsedMessage.envelope).catch((syncError) => {
+            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+        });
+        return;
+    }
+    if (parsedMessage.type !== "snapshot") return;
+    const remoteState = hostPeerSyncStates.get(session);
+    queueLiveSnapshot(
+        parsedMessage.payload,
+        remoteState,
+        () => hostChannels.get(session) === channel
+            && hostPeerSyncStates.get(session) === remoteState,
+        session,
+        channel,
+    );
 }
 
 async function createLiveHostOffer(): Promise<void> {
@@ -1815,6 +1818,134 @@ async function createLiveHostOffer(): Promise<void> {
     }
 }
 
+function handleClientChannelMessage(channel: RTCDataChannel, message: string): void {
+    if (clientChannel !== channel) return;
+    const parsedMessage = parseLiveSyncMessage(message);
+    if (parsedMessage.type === "auth") {
+        void handleClientAuthMessage(channel, message).catch((authError) => {
+            core.showErrorPopup(authError instanceof Error ? authError.message : String(authError));
+        });
+        return;
+    }
+    if (parsedMessage.type === "resync-request") {
+        void syncLiveClientPeer().catch((syncError) => {
+            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+        });
+        return;
+    }
+    if (parsedMessage.type === "ack") {
+        const sequence = Number(parsedMessage.sequence);
+        if (Number.isSafeInteger(sequence) && sequence > 0 && sequence <= clientSendSequence) {
+            clientAcknowledgedSequence = Math.max(clientAcknowledgedSequence, sequence);
+            sendClientDeviceName(channel);
+        }
+        return;
+    }
+    if (parsedMessage.type === "force-permissive") {
+        clientAuthenticatedEvent = null;
+        clientAuthChallenge = null;
+        const shouldNotify = app.applyRemotePermissiveDowngrade();
+        persistLiveSession();
+        setLiveSyncStatus("Host moved this device to permissive sync");
+        if (shouldNotify) {
+            showLiveSyncNotice(
+                `${describeLivePeer("Host", liveClientHostDeviceId, liveClientHostDeviceName)} moved this device to permissive sync. Re-enter confidential access to restore full sync.`,
+                "warning",
+                "lock",
+            );
+        }
+        return;
+    }
+    if (parsedMessage.type === "probe") {
+        if (channel.readyState === "open") channel.send(livePongMessage);
+        return;
+    }
+    if (parsedMessage.type === "heartbeat" || parsedMessage.type === "pong"
+        || parsedMessage.type === "keepalive") return;
+    if (parsedMessage.type === "deferred-ack") {
+        void handleDeferredSnapshotAck(parsedMessage.payload).catch((syncError) => {
+            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+        });
+        return;
+    }
+    if (parsedMessage.type === "deferred-status") {
+        void handleDeferredQueueStatus(parsedMessage.payload).catch((syncError) => {
+            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+        });
+        return;
+    }
+    if (parsedMessage.type === "device-name") {
+        const deviceName = parsedMessage.name.trim();
+        if (!deviceName || deviceName.length > 40) {
+            core.showErrorPopup("The live-sync host sent an invalid device name.");
+            return;
+        }
+        liveClientHostDeviceName = deviceName;
+        const hostDeviceId = clientHostSyncState?.deviceId || liveClientHostDeviceId;
+        if (hostDeviceId) {
+            const hostDescription = describeLivePeer("Host", hostDeviceId, deviceName);
+            setLiveSyncStatus(`Connected to ${hostDescription}`, true);
+            setLiveSyncIndicator(
+                true,
+                `${liveClientDeviceCount} device${liveClientDeviceCount === 1 ? "" : "s"} connected`,
+                liveClientDeviceCount,
+            );
+            if (!clientHostIdentityAnnounced) {
+                clientHostIdentityAnnounced = true;
+                showLiveSyncNotice(`Connected to ${hostDescription}.`, "info", "lan");
+            }
+        }
+        return;
+    }
+    if (parsedMessage.type === "sync-state") {
+        try {
+            const remoteState = parseLivePeerSyncState(parsedMessage.message);
+            const changedHost = clientHostSyncState?.deviceId !== remoteState.deviceId
+                || clientHostSyncState?.sessionId !== remoteState.sessionId
+                || clientHostSyncState?.eventId !== remoteState.eventId;
+            clientHostSyncState = remoteState;
+            liveClientHostDeviceId = remoteState.deviceId;
+            if (changedHost) {
+                liveClientHostDeviceName = null;
+                clientHostIdentityAnnounced = false;
+                clientAuthenticatedEvent = null;
+                clientAuthChallenge = null;
+            }
+            persistLiveSession();
+            const syncTask = changedHost
+                ? resendDeferredSnapshots(channel).then(() => syncLiveClientPeer())
+                : syncLiveClientPeer();
+            void syncTask.catch((syncError) => {
+                core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+            });
+        } catch (syncError) {
+            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
+        }
+        return;
+    }
+    if (parsedMessage.type === "device-count") {
+        const count = Number.parseInt(parsedMessage.count, 10);
+        if (Number.isSafeInteger(count) && count >= 1) {
+            liveClientDeviceCount = count;
+            setLiveSyncIndicator(
+                true,
+                `${count} device${count === 1 ? "" : "s"} connected`,
+                count,
+            );
+        }
+        return;
+    }
+    if (parsedMessage.type !== "snapshot") return;
+    const remoteState = clientHostSyncState;
+    queueLiveSnapshot(
+        parsedMessage.payload,
+        remoteState || undefined,
+        () => clientChannel === channel && clientHostSyncState === remoteState,
+        undefined,
+        channel,
+    );
+}
+
 async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> {
     if (payload.type !== "offer") throw new Error("Paste or scan a host offer.");
     clientHostSyncState = null;
@@ -1893,129 +2024,7 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
             }
         });
         bindWebRtcDataChannelEvent(channel, "message", (message) => {
-            if (clientChannel !== channel) return;
-            if (message.startsWith(liveAuthChallengePrefix) || message.startsWith(liveAuthResponsePrefix)) {
-                void handleClientAuthMessage(channel, message).catch((authError) => {
-                    core.showErrorPopup(authError instanceof Error ? authError.message : String(authError));
-                });
-                return;
-            }
-            if (message === liveResyncRequestMessage) {
-                void syncLiveClientPeer().catch((syncError) => {
-                    core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-                });
-                return;
-            }
-            if (message.startsWith(liveAckPrefix)) {
-                const sequence = Number(message.slice(liveAckPrefix.length));
-                if (Number.isSafeInteger(sequence) && sequence > 0 && sequence <= clientSendSequence) {
-                    clientAcknowledgedSequence = Math.max(clientAcknowledgedSequence, sequence);
-                    sendClientDeviceName(channel);
-                }
-                return;
-            }
-            if (message === liveForcePermissiveMessage) {
-                clientAuthenticatedEvent = null;
-                clientAuthChallenge = null;
-                const shouldNotify = app.applyRemotePermissiveDowngrade();
-                persistLiveSession();
-                setLiveSyncStatus("Host moved this device to permissive sync");
-                if (shouldNotify) {
-                    showLiveSyncNotice(
-                        `${describeLivePeer("Host", liveClientHostDeviceId, liveClientHostDeviceName)} moved this device to permissive sync. Re-enter confidential access to restore full sync.`,
-                        "warning",
-                        "lock",
-                    );
-                }
-                return;
-            }
-            if (message === liveProbeMessage) {
-                if (channel.readyState === "open") channel.send(livePongMessage);
-                return;
-            }
-            if (message.startsWith(liveKeepAlivePrefix)) return;
-            if (message.startsWith(liveDeferredAckPrefix)) {
-                void handleDeferredSnapshotAck(message.slice(liveDeferredAckPrefix.length)).catch((syncError) => {
-                    core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-                });
-                return;
-            }
-            if (message.startsWith(liveDeferredStatusPrefix)) {
-                void handleDeferredQueueStatus(message.slice(liveDeferredStatusPrefix.length)).catch((syncError) => {
-                    core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-                });
-                return;
-            }
-            if (message.startsWith(liveDeviceNamePrefix)) {
-                const deviceName = message.slice(liveDeviceNamePrefix.length).trim();
-                if (!deviceName || deviceName.length > 40) {
-                    core.showErrorPopup("The live-sync host sent an invalid device name.");
-                    return;
-                }
-                liveClientHostDeviceName = deviceName;
-                const hostDeviceId = clientHostSyncState?.deviceId || liveClientHostDeviceId;
-                if (hostDeviceId) {
-                    const hostDescription = describeLivePeer("Host", hostDeviceId, deviceName);
-                    setLiveSyncStatus(`Connected to ${hostDescription}`, true);
-                    setLiveSyncIndicator(
-                        true,
-                        `${liveClientDeviceCount} device${liveClientDeviceCount === 1 ? "" : "s"} connected`,
-                        liveClientDeviceCount,
-                    );
-                    if (!clientHostIdentityAnnounced) {
-                        clientHostIdentityAnnounced = true;
-                        showLiveSyncNotice(`Connected to ${hostDescription}.`, "info", "lan");
-                    }
-                }
-                return;
-            }
-            if (message.startsWith(liveSyncStatePrefix)) {
-                try {
-                    const remoteState = parseLivePeerSyncState(message);
-                    const changedHost = clientHostSyncState?.deviceId !== remoteState.deviceId
-                        || clientHostSyncState?.sessionId !== remoteState.sessionId
-                        || clientHostSyncState?.eventId !== remoteState.eventId;
-                    clientHostSyncState = remoteState;
-                    liveClientHostDeviceId = remoteState.deviceId;
-                    if (changedHost) {
-                        liveClientHostDeviceName = null;
-                        clientHostIdentityAnnounced = false;
-                        clientAuthenticatedEvent = null;
-                        clientAuthChallenge = null;
-                    }
-                    persistLiveSession();
-                    const syncTask = changedHost
-                        ? resendDeferredSnapshots(channel).then(() => syncLiveClientPeer())
-                        : syncLiveClientPeer();
-                    void syncTask.catch((syncError) => {
-                        core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-                    });
-                } catch (syncError) {
-                    core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-                }
-                return;
-            }
-            if (message.startsWith(liveDeviceCountPrefix)) {
-                const count = Number.parseInt(message.slice(liveDeviceCountPrefix.length), 10);
-                if (Number.isSafeInteger(count) && count >= 1) {
-                    liveClientDeviceCount = count;
-                    setLiveSyncIndicator(
-                        true,
-                        `${count} device${count === 1 ? "" : "s"} connected`,
-                        count,
-                    );
-                }
-                return;
-            }
-            if (!message.startsWith(liveSnapshotPrefix)) return;
-            const remoteState = clientHostSyncState;
-            queueLiveSnapshot(
-                message.slice(liveSnapshotPrefix.length),
-                remoteState || undefined,
-                () => clientChannel === channel && clientHostSyncState === remoteState,
-                undefined,
-                channel,
-            );
+            handleClientChannelMessage(channel, message);
         });
     });
     try {
