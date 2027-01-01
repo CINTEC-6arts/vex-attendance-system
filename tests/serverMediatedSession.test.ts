@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { formatPairingCode, serverInviteSecretLength } from "#lib/serverMediatedProtocol";
+import {
+    formatPairingCode,
+    ServerMediatedMessageType,
+    serverInviteSecretLength,
+} from "#lib/serverMediatedProtocol";
 import { ServerMediatedRelaySession, ServerProtocolError, type RelaySocket } from "../server/session";
 
 const discoverySha = "ab1234567890abcdef1234567890abcdef123456";
@@ -42,15 +46,15 @@ test("relay authenticates a guest before routing WebRTC signalling", async () =>
     session.markPeerConnected(host, guestId);
 
     expect(guest.messages.map((message) => message.type)).toEqual([
-        "authenticated",
-        "offer",
-        "connected",
+        ServerMediatedMessageType.Authenticated,
+        ServerMediatedMessageType.Offer,
+        ServerMediatedMessageType.Connected,
     ]);
     expect(host.messages.map((message) => message.type)).toEqual([
-        "host-ready",
-        "invite-registered",
-        "guest-joined",
-        "answer",
+        ServerMediatedMessageType.HostReady,
+        ServerMediatedMessageType.InviteRegistered,
+        ServerMediatedMessageType.GuestJoined,
+        ServerMediatedMessageType.Answer,
     ]);
     expect(guest.readyState).toBe(3);
 });
@@ -102,5 +106,5 @@ test("a guest socket cannot authenticate twice concurrently", async () => {
     ]);
 
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
-    expect(host.messages.filter((message) => message.type === "guest-joined")).toHaveLength(1);
+    expect(host.messages.filter((message) => message.type === ServerMediatedMessageType.GuestJoined)).toHaveLength(1);
 });

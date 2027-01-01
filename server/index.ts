@@ -3,9 +3,9 @@ import { fileURLToPath } from "url";
 import {
     parseGuestToServerMessage,
     parseHostToServerMessage,
+    ServerMediatedMessageType,
     serverDiscoveryBranch,
     serverDiscoveryRepository,
-    serverSignalProtocolVersion,
 } from "#lib/serverMediatedProtocol";
 import { getHostCorsHeaders, isAllowedHostRequest, readServerConfig } from "#server/config";
 import { GitDiscoveryRepository } from "#server/discovery";
@@ -125,7 +125,7 @@ const hostServer = Bun.serve<HostSocketData>({
             try {
                 const message = parseHostToServerMessage(raw);
                 if (!socket.data.authenticated) {
-                    if (message.type !== "host-auth" || !relaySession) {
+                    if (message.type !== ServerMediatedMessageType.HostAuth || !relaySession) {
                         throw new ServerProtocolError("Host authentication is required.", 4401);
                     }
                     relaySession.authenticateHost(socket, message.ticket);
@@ -135,18 +135,18 @@ const hostServer = Bun.serve<HostSocketData>({
                 }
                 if (!relaySession) throw new ServerProtocolError("The server is shutting down.", 4403);
                 switch (message.type) {
-                    case "host-auth":
+                    case ServerMediatedMessageType.HostAuth:
                         throw new ServerProtocolError("Host authentication has already completed.");
-                    case "register-invite":
+                    case ServerMediatedMessageType.RegisterInvite:
                         await relaySession.registerInvite(socket, message.secret);
                         return;
-                    case "offer":
+                    case ServerMediatedMessageType.Offer:
                         relaySession.relayOffer(socket, message.guestId, message.signal);
                         return;
-                    case "peer-connected":
+                    case ServerMediatedMessageType.PeerConnected:
                         relaySession.markPeerConnected(socket, message.guestId);
                         return;
-                    case "cancel-guest":
+                    case ServerMediatedMessageType.CancelGuest:
                         relaySession.cancelGuest(socket, message.guestId);
                         return;
                 }
@@ -214,7 +214,7 @@ const guestServer = Bun.serve<GuestSocketData>({
             try {
                 const message = parseGuestToServerMessage(raw);
                 if (!socket.data.authenticated) {
-                    if (message.type !== "guest-auth" || !relaySession) {
+                    if (message.type !== ServerMediatedMessageType.GuestAuth || !relaySession) {
                         throw new ServerProtocolError("Pairing-code authentication is required.", 4401);
                     }
                     socket.data.guestId = await relaySession.authenticateGuest(socket, message.code);
@@ -226,12 +226,12 @@ const guestServer = Bun.serve<GuestSocketData>({
                     throw new ServerProtocolError("The guest is no longer connected.", 4403);
                 }
                 switch (message.type) {
-                    case "guest-auth":
+                    case ServerMediatedMessageType.GuestAuth:
                         throw new ServerProtocolError("Guest authentication has already completed.");
-                    case "answer":
+                    case ServerMediatedMessageType.Answer:
                         relaySession.relayAnswer(socket, message.guestId, message.signal);
                         return;
-                    case "abort":
+                    case ServerMediatedMessageType.Abort:
                         relaySession.abortGuest(socket, message.guestId);
                         return;
                 }
@@ -315,8 +315,7 @@ function sendError(socket: RelaySocket, error: unknown): void {
     if (socket.readyState !== 1) return;
     const message = error instanceof Error ? error.message : "An unexpected signalling error occurred.";
     socket.send(JSON.stringify({
-        v: serverSignalProtocolVersion,
-        type: "error",
+        type: ServerMediatedMessageType.Error,
         message: message.slice(0, 256),
     }));
 }

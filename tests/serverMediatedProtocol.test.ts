@@ -8,9 +8,9 @@ import {
     parseHostToServerMessage,
     parsePairingCode,
     parseServerMediatedMessage,
+    ServerMediatedMessageType,
     serverInviteLifetimeMs,
     serverInviteSecretLength,
-    serverSignalProtocolVersion,
 } from "#lib/serverMediatedProtocol";
 
 const sha = "ab1234567890abcdef1234567890abcdef123456";
@@ -41,12 +41,10 @@ test("pairing-code secret capacity is derived from the display alphabet", () => 
 
     expect(parsePairingCode(code)).toMatchObject({ secret: highestSecret });
     expect(parseHostToServerMessage(JSON.stringify({
-        v: serverSignalProtocolVersion,
-        type: "register-invite",
+        type: ServerMediatedMessageType.RegisterInvite,
         secret: highestSecret,
     }))).toEqual({
-        v: serverSignalProtocolVersion,
-        type: "register-invite",
+        type: ServerMediatedMessageType.RegisterInvite,
         secret: highestSecret,
     });
     expect(parsePairingCode(generatedCode)).toMatchObject({ secret: generatedSecret });
@@ -112,20 +110,17 @@ test("discovery records accept only unexpired tunnel records within the invite l
     )).toThrow("The server discovery record contains an invalid tunnel URL.");
 });
 
-test("server signalling messages enforce their protocol version and payload shape", () => {
+test("server signalling messages use enum types without protocol version tags", () => {
     expect(parseServerMediatedMessage(JSON.stringify({
-        v: serverSignalProtocolVersion,
-        type: "offer",
+        type: ServerMediatedMessageType.Offer,
         signal: "encoded-offer",
-    }))).toEqual({ v: serverSignalProtocolVersion, type: "offer", signal: "encoded-offer" });
+    }))).toEqual({ type: ServerMediatedMessageType.Offer, signal: "encoded-offer" });
     expect(() => parseServerMediatedMessage(JSON.stringify({
-        v: 1,
-        type: "offer",
+        type: "unexpected",
         signal: "encoded-offer",
     }))).toThrow("The signalling server sent an invalid message.");
     expect(() => parseServerMediatedMessage(JSON.stringify({
-        v: serverSignalProtocolVersion,
-        type: "offer",
+        type: ServerMediatedMessageType.Offer,
         signal: "",
     }))).toThrow("The signalling server sent an invalid message.");
 });

@@ -94,25 +94,22 @@ locations.
 
 ## Discovery and pairing details
 
-The public commit message contains only a versioned record:
+The public commit message contains only a discovery record:
 
 ```text
-vex-live-session/v1
+vex-live-session
 tunnel-url: https://<quick-tunnel-host>
 created-at: <ISO-8601 timestamp>
 expires-at: <ISO-8601 timestamp>
 ```
 
-The commit SHA is the public two-character locator. The pairing code has this
-shape:
+The commit SHA supplies an 8-bit public locator. The six-character pairing
+code packs that locator together with the private secret and diffuses them
+across all six characters; it has no visible locator prefix. The character set
+is defined by `pairingCodeAlphabet` in the shared protocol module.
 
-```text
-HHSSSSSS
-```
-
-`HH` is the uppercase first two hexadecimal characters of the commit SHA.
-`SSSSSS` is a cryptographically random six-character alphanumeric secret.
-Input is case-insensitive, and spaces or hyphens are ignored. The secret is
+Input is case-insensitive and whitespace is ignored. Punctuation, including
+hyphens, is part of the code rather than a formatting separator. The secret is
 sent only to the host's local service and the selected tunnel endpoint; it is
 not stored in the repository or included in the discovery record.
 
@@ -147,7 +144,7 @@ does not relay DataChannel traffic and is not a substitute for TURN.
   placed in the discovery commit or sent to browsers.
 - Host claim uses a one-use ticket that expires after 30 seconds. Guest
   authentication is required within five seconds of opening its WebSocket.
-- Signalling is versioned and size-limited. The service rejects guest origins
+- Signalling messages are validated and size-limited. The service rejects guest origins
   not explicitly allowed and does not relay messages before invite
   authentication.
 - Pairing attempts are limited to five per source per minute. One

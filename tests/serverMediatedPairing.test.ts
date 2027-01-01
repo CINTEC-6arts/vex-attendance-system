@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import {
     createDiscoveryCommitMessage,
     pairingCodeAlphabet,
+    ServerMediatedMessageType,
     serverHostOrigin,
     serverHostPort,
-    serverSignalProtocolVersion,
 } from "#lib/serverMediatedProtocol";
 import { createServerMediatedPairing } from "#src/sync/live/serverMediatedPairing";
 
@@ -18,21 +18,22 @@ class FakeWebSocket extends EventTarget {
         const message = JSON.parse(raw) as Record<string, unknown>;
         this.sent.push(message);
         queueMicrotask(() => {
-            if (message.type === "host-auth") {
+            if (message.type === ServerMediatedMessageType.HostAuth) {
                 this.emit({
-                    v: serverSignalProtocolVersion,
-                    type: "host-ready",
+                    type: ServerMediatedMessageType.HostReady,
                     discoverySha,
                     expiresAt: new Date(Date.now() + 60_000).toISOString(),
                 });
-            } else if (message.type === "register-invite") {
+            } else if (message.type === ServerMediatedMessageType.RegisterInvite) {
                 this.emit({
-                    v: serverSignalProtocolVersion,
-                    type: "invite-registered",
+                    type: ServerMediatedMessageType.InviteRegistered,
                     expiresAt: new Date(Date.now() + 60_000).toISOString(),
                 });
-            } else if (message.type === "guest-auth") {
-                this.emit({ v: serverSignalProtocolVersion, type: "authenticated", guestId: crypto.randomUUID() });
+            } else if (message.type === ServerMediatedMessageType.GuestAuth) {
+                this.emit({
+                    type: ServerMediatedMessageType.Authenticated,
+                    guestId: crypto.randomUUID(),
+                });
             }
         });
     }
@@ -127,14 +128,15 @@ test("host and guest pairing relay offers and answers over their signalling sock
         expect(requestedUrls).toContain(new URL("/api/host/claim", serverHostOrigin).toString());
         expect(socketUrls[0]).toBe(`ws://127.0.0.1:${serverHostPort}/ws/host`);
         const guestId = crypto.randomUUID();
-        hostSocket.emit({ v: serverSignalProtocolVersion, type: "guest-joined", guestId });
+        hostSocket.emit({ type: ServerMediatedMessageType.GuestJoined, guestId });
         await tick();
-        hostSocket.emit({ v: serverSignalProtocolVersion, type: "answer", guestId, signal: "encoded-answer" });
+        hostSocket.emit({ type: ServerMediatedMessageType.Answer, guestId, signal: "encoded-answer" });
         await tick();
 
         expect(code).toHaveLength(6);
         expect([...code].every((character) => pairingCodeAlphabet.includes(character))).toBe(true);
-        expect(hostSocket.sent.some((message) => message.type === "offer" && message.signal === "encoded-offer")).toBe(true);
+        expect(hostSocket.sent.some((message) => message.type === ServerMediatedMessageType.Offer
+            && message.signal === "encoded-offer")).toBe(true);
         expect(acceptedAnswer).toBe("encoded-answer");
         pairing.stop();
 
@@ -142,11 +144,12 @@ test("host and guest pairing relay offers and answers over their signalling sock
         await pairing.join(code);
         const guestSocket = sockets[1];
         if (!guestSocket) throw new Error("Guest signalling socket was not created.");
-        guestSocket.emit({ v: serverSignalProtocolVersion, type: "offer", signal: "encoded-offer" });
+        guestSocket.emit({ type: ServerMediatedMessageType.Offer, signal: "encoded-offer" });
         await tick();
 
         expect(receivedOffer).toBe("encoded-offer");
-        expect(guestSocket.sent.some((message) => message.type === "answer" && message.signal === "encoded-answer")).toBe(true);
+        expect(guestSocket.sent.some((message) => message.type === ServerMediatedMessageType.Answer
+            && message.signal === "encoded-answer")).toBe(true);
         pairing.stop();
     } finally {
         if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);

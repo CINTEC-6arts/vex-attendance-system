@@ -1,8 +1,8 @@
 import {
     isValidServerInviteSecret,
     parsePairingCode,
+    ServerMediatedMessageType,
     serverInviteLifetimeMs,
-    serverSignalProtocolVersion,
     type ServerToClientMessage,
 } from "#lib/serverMediatedProtocol";
 
@@ -87,8 +87,7 @@ export class ServerMediatedRelaySession {
         this.hostTickets.delete(ticket);
         this.hostSocket = socket;
         this.send(socket, {
-            v: serverSignalProtocolVersion,
-            type: "host-ready",
+            type: ServerMediatedMessageType.HostReady,
             discoverySha: this.options.discoverySha,
             expiresAt: new Date(this.options.expiresAt).toISOString(),
         });
@@ -108,8 +107,7 @@ export class ServerMediatedRelaySession {
         this.failedInviteAttempts = 0;
         this.inviteLockedUntil = 0;
         this.send(socket, {
-            v: serverSignalProtocolVersion,
-            type: "invite-registered",
+            type: ServerMediatedMessageType.InviteRegistered,
             expiresAt: new Date(this.options.expiresAt).toISOString(),
         });
     }
@@ -174,13 +172,11 @@ export class ServerMediatedRelaySession {
         this.guests.set(guestId, guest);
         try {
             this.send(socket, {
-                v: serverSignalProtocolVersion,
-                type: "authenticated",
+                type: ServerMediatedMessageType.Authenticated,
                 guestId,
             });
             this.send(this.hostSocket, {
-                v: serverSignalProtocolVersion,
-                type: "guest-joined",
+                type: ServerMediatedMessageType.GuestJoined,
                 guestId,
             });
         } catch (error) {
@@ -199,8 +195,7 @@ export class ServerMediatedRelaySession {
         }
         guest.status = "offered";
         this.send(guest.socket, {
-            v: serverSignalProtocolVersion,
-            type: "offer",
+            type: ServerMediatedMessageType.Offer,
             signal,
         });
     }
@@ -213,8 +208,7 @@ export class ServerMediatedRelaySession {
         if (!this.hostSocket) throw new ServerProtocolError("The host is no longer connected.", 4403);
         guest.status = "answered";
         this.send(this.hostSocket, {
-            v: serverSignalProtocolVersion,
-            type: "answer",
+            type: ServerMediatedMessageType.Answer,
             guestId,
             signal,
         });
@@ -226,7 +220,7 @@ export class ServerMediatedRelaySession {
         if (!guest || guest.status !== "answered") {
             throw new ServerProtocolError("The guest has not answered an active offer.", 4404);
         }
-        this.send(guest.socket, { v: serverSignalProtocolVersion, type: "connected" });
+        this.send(guest.socket, { type: ServerMediatedMessageType.Connected });
         this.guests.delete(guestId);
         guest.socket.close(1000, "WebRTC connected");
     }
@@ -285,8 +279,7 @@ export class ServerMediatedRelaySession {
         guest.socket.close(1000, "Pairing ended");
         if (notifyHost && this.hostSocket) {
             this.send(this.hostSocket, {
-                v: serverSignalProtocolVersion,
-                type: "guest-left",
+                type: ServerMediatedMessageType.GuestLeft,
                 guestId,
             });
         }
@@ -334,7 +327,7 @@ export class ServerMediatedRelaySession {
 
     private sendError(socket: RelaySocket, message: string): void {
         if (socket.readyState !== 1) return;
-        socket.send(JSON.stringify({ v: serverSignalProtocolVersion, type: "error", message }));
+        socket.send(JSON.stringify({ type: ServerMediatedMessageType.Error, message }));
     }
 }
 

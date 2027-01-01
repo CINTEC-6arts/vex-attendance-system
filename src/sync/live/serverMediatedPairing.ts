@@ -3,8 +3,8 @@ import {
     generateInviteSecret,
     parsePairingCode,
     parseServerMediatedMessage,
+    ServerMediatedMessageType,
     serverHostOrigin,
-    serverSignalProtocolVersion,
     type ServerToClientMessage,
 } from "#lib/serverMediatedProtocol";
 import { resolveServerDiscoveryRecord, createServerWebSocketUrl } from "#src/sync/live/serverDiscovery";
@@ -54,12 +54,11 @@ export function createServerMediatedPairing(dependencies: ServerMediatedPairingD
         const connection = await openSignalSocket(createWebSocket, createLocalHostWebSocketUrl());
         try {
             connection.send({
-                v: serverSignalProtocolVersion,
-                type: "host-auth",
+                type: ServerMediatedMessageType.HostAuth,
                 ticket: claim.ticket,
             });
-            const ready = await connection.waitFor((message) => message.type === "host-ready");
-            if (ready.type !== "host-ready" || ready.discoverySha !== claim.discoverySha) {
+            const ready = await connection.waitFor((message) => message.type === ServerMediatedMessageType.HostReady);
+            if (ready.type !== ServerMediatedMessageType.HostReady || ready.discoverySha !== claim.discoverySha) {
                 throw new Error("The local server returned a different discovery session.");
             }
             hostConnection = connection;
@@ -70,12 +69,11 @@ export function createServerMediatedPairing(dependencies: ServerMediatedPairingD
             const secret = generateInviteSecret();
             const code = formatPairingCode(claim.discoverySha, secret);
             connection.send({
-                v: serverSignalProtocolVersion,
-                type: "register-invite",
+                type: ServerMediatedMessageType.RegisterInvite,
                 secret,
             });
-            const registered = await connection.waitFor((message) => message.type === "invite-registered");
-            if (registered.type !== "invite-registered") {
+            const registered = await connection.waitFor((message) => message.type === ServerMediatedMessageType.InviteRegistered);
+            if (registered.type !== ServerMediatedMessageType.InviteRegistered) {
                 throw new Error("The local server did not register the invite.");
             }
             dependencies.setPairingCode(code);
@@ -104,12 +102,11 @@ export function createServerMediatedPairing(dependencies: ServerMediatedPairingD
         connection.listenClosed(() => handleGuestConnectionClosed(connection));
         try {
             connection.send({
-                v: serverSignalProtocolVersion,
-                type: "guest-auth",
+                type: ServerMediatedMessageType.GuestAuth,
                 code: discovery.code,
             });
-            const authenticated = await connection.waitFor((message) => message.type === "authenticated");
-            if (authenticated.type !== "authenticated") {
+            const authenticated = await connection.waitFor((message) => message.type === ServerMediatedMessageType.Authenticated);
+            if (authenticated.type !== ServerMediatedMessageType.Authenticated) {
                 throw new Error("The signalling server did not authenticate this guest.");
             }
             guestId = authenticated.guestId;
@@ -125,8 +122,7 @@ export function createServerMediatedPairing(dependencies: ServerMediatedPairingD
     function sendGuestAnswer(signal: string): void {
         if (!guestConnection || !guestId) throw new Error("The server pairing connection is not ready.");
         guestConnection.send({
-            v: serverSignalProtocolVersion,
-            type: "answer",
+            type: ServerMediatedMessageType.Answer,
             guestId,
             signal,
         });
@@ -144,8 +140,7 @@ export function createServerMediatedPairing(dependencies: ServerMediatedPairingD
             const failedGuest = queuedGuestIds.shift();
             if (failedGuest && hostConnection) {
                 hostConnection.send({
-                    v: serverSignalProtocolVersion,
-                    type: "cancel-guest",
+                    type: ServerMediatedMessageType.CancelGuest,
                     guestId: failedGuest,
                 });
             }
@@ -167,8 +162,7 @@ export function createServerMediatedPairing(dependencies: ServerMediatedPairingD
         guestBySession.set(offer.sessionId, nextGuestId);
         try {
             hostConnection.send({
-                v: serverSignalProtocolVersion,
-                type: "offer",
+                type: ServerMediatedMessageType.Offer,
                 guestId: nextGuestId,
                 signal: offer.signal,
             });
@@ -186,7 +180,7 @@ export function createServerMediatedPairing(dependencies: ServerMediatedPairingD
     }
 
     async function handleHostMessage(message: ServerToClientMessage): Promise<void> {
-        if (message.type === "guest-joined") {
+        if (message.type === ServerMediatedMessageType.GuestJoined) {
             if (!queuedGuestIds.includes(message.guestId) && currentGuestId !== message.guestId) {
                 queuedGuestIds.push(message.guestId);
             }
@@ -197,7 +191,7 @@ export function createServerMediatedPairing(dependencies: ServerMediatedPairingD
             }
             return;
         }
-        if (message.type === "answer") {
+        if (message.type === ServerMediatedMessageType.Answer) {
             if (message.guestId !== currentGuestId || !currentOfferSessionId) return;
             clearNegotiationTimer();
             try {
@@ -210,7 +204,7 @@ export function createServerMediatedPairing(dependencies: ServerMediatedPairingD
             }
             return;
         }
-        if (message.type === "guest-left") {
+        if (message.type === ServerMediatedMessageType.GuestLeft) {
             const sessionId = guestBySession.get(message.guestId);
             if (!sessionId) return;
             guestBySession.delete(sessionId);
@@ -225,33 +219,32 @@ export function createServerMediatedPairing(dependencies: ServerMediatedPairingD
             }
             return;
         }
-        if (message.type === "error") reportError(new Error(message.message));
+        if (message.type === ServerMediatedMessageType.Error) reportError(new Error(message.message));
     }
 
     async function handleGuestMessage(message: ServerToClientMessage): Promise<void> {
-        if (message.type === "offer") {
+        if (message.type === ServerMediatedMessageType.Offer) {
             if (!guestId) throw new Error("The host sent an offer before guest authentication completed.");
             dependencies.setStatus("Host offer received. Establishing WebRTC...");
             try {
                 await dependencies.joinHostOffer(message.signal);
             } catch (error) {
                 guestConnection?.send({
-                    v: serverSignalProtocolVersion,
-                    type: "abort",
+                    type: ServerMediatedMessageType.Abort,
                     guestId,
                 });
                 throw error;
             }
             return;
         }
-        if (message.type === "connected") {
+        if (message.type === ServerMediatedMessageType.Connected) {
             dependencies.setStatus("Connected to the host. Live sync is active.");
             guestConnection?.close();
             guestConnection = null;
             guestId = null;
             return;
         }
-        if (message.type === "error") throw new Error(message.message);
+        if (message.type === ServerMediatedMessageType.Error) throw new Error(message.message);
     }
 
     async function onHostChannelOpened(sessionId: string): Promise<void> {
@@ -264,8 +257,7 @@ export function createServerMediatedPairing(dependencies: ServerMediatedPairingD
         cachedHostOffer = null;
         if (hostConnection) {
             hostConnection.send({
-                v: serverSignalProtocolVersion,
-                type: "peer-connected",
+                type: ServerMediatedMessageType.PeerConnected,
                 guestId: connectedGuestId,
             });
         }
@@ -293,8 +285,7 @@ export function createServerMediatedPairing(dependencies: ServerMediatedPairingD
         if (failedGuestId && hostConnection) {
             try {
                 hostConnection.send({
-                    v: serverSignalProtocolVersion,
-                    type: "cancel-guest",
+                    type: ServerMediatedMessageType.CancelGuest,
                     guestId: failedGuestId,
                 });
             } catch {
@@ -494,10 +485,12 @@ class ServerSignalSocket {
         matches: (message: ServerToClientMessage) => boolean,
         timeoutMs: number = 10_000,
     ): Promise<ServerToClientMessage> {
-        const index = this.pending.findIndex((message) => message.type === "error" || matches(message));
+        const index = this.pending.findIndex((message) => message.type === ServerMediatedMessageType.Error || matches(message));
         if (index >= 0) {
             const [message] = this.pending.splice(index, 1);
-            return message.type === "error" ? Promise.reject(new Error(message.message)) : Promise.resolve(message);
+            return message.type === ServerMediatedMessageType.Error
+                ? Promise.reject(new Error(message.message))
+                : Promise.resolve(message);
         }
         if (this.closedError) return Promise.reject(this.closedError);
         return new Promise((resolve, reject) => {
@@ -538,7 +531,7 @@ class ServerSignalSocket {
     }
 
     private receive(message: ServerToClientMessage): void {
-        if (message.type === "error") {
+        if (message.type === ServerMediatedMessageType.Error) {
             const error = new Error(message.message);
             this.closedError = error;
             this.failAll(error);
@@ -569,8 +562,7 @@ class ServerSignalSocket {
         this.closedError = error;
         this.failAll(error);
         const message: ServerToClientMessage = {
-            v: serverSignalProtocolVersion,
-            type: "error",
+            type: ServerMediatedMessageType.Error,
             message: error.message.slice(0, 256),
         };
         this.listeners.forEach((listener) => listener(message));

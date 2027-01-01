@@ -8,7 +8,7 @@ const activeCommit = {
     sha: discoverySha,
     commit: {
         message: [
-            "vex-live-session/v1",
+            "vex-live-session",
             "tunnel-url: https://active.trycloudflare.com",
             "created-at: 2026-01-01T00:00:00.000Z",
             "expires-at: 2026-01-01T00:30:00.000Z",
@@ -29,7 +29,7 @@ test("discovery selects the newest active commit matching the pairing-code locat
             sha: `ab${"0".repeat(38)}`,
             commit: {
                 message: [
-                    "vex-live-session/v1",
+                    "vex-live-session",
                     "tunnel-url: https://expired.trycloudflare.com",
                     "created-at: 2025-12-31T23:00:00.000Z",
                     "expires-at: 2025-12-31T23:30:00.000Z",

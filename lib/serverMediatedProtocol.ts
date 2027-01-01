@@ -4,12 +4,11 @@ export const serverHostPort = 43117;
 export const serverGuestPort = 43118;
 export const serverHostOrigin = `http://127.0.0.1:${serverHostPort}`;
 export const serverDevelopmentOrigin = "http://127.0.0.1:5500";
-export const serverDiscoveryMarker = "vex-live-session/v1";
+export const serverDiscoveryMarker = "vex-live-session";
 export const serverInviteLifetimeMs = 30 * 60 * 1000;
-export const serverSignalProtocolVersion = 2;
 export const maxServerSignalLength = 64 * 1024;
 
-export const pairingCodeAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789~!@#$%^&*=+<>?-";
+export const pairingCodeAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789~!@#$%^&*=+?-/;";
 const pairingCodeSymbols = validatePairingCodeAlphabet(pairingCodeAlphabet);
 const pairingCodeSymbolIndexes = new Map(pairingCodeSymbols.map((symbol, index) => [symbol, index]));
 const inviteSecretAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -25,7 +24,24 @@ export const serverInviteSecretLength = (inviteSecretValueCount - 1n).toString(3
 const pairingCodeStateCount = inviteSecretValueCount * pairingCodeLocatorStates;
 const pairingCodeMixMultiplier = findCoprimeMultiplier(pairingCodeStateCount);
 const pairingCodeMixInverse = modularInverse(pairingCodeMixMultiplier, pairingCodeStateCount);
-type ServerSignalProtocolVersion = typeof serverSignalProtocolVersion;
+
+export enum ServerMediatedMessageType {
+    HostAuth = "host-auth",
+    RegisterInvite = "register-invite",
+    Offer = "offer",
+    PeerConnected = "peer-connected",
+    CancelGuest = "cancel-guest",
+    GuestAuth = "guest-auth",
+    Answer = "answer",
+    Abort = "abort",
+    HostReady = "host-ready",
+    InviteRegistered = "invite-registered",
+    Authenticated = "authenticated",
+    GuestJoined = "guest-joined",
+    GuestLeft = "guest-left",
+    Connected = "connected",
+    Error = "error",
+}
 
 export type PairingCode = {
     locator: string;
@@ -41,27 +57,27 @@ export type ServerDiscoveryRecord = {
 };
 
 export type HostToServerMessage =
-    | { v: ServerSignalProtocolVersion; type: "host-auth"; ticket: string }
-    | { v: ServerSignalProtocolVersion; type: "register-invite"; secret: string }
-    | { v: ServerSignalProtocolVersion; type: "offer"; guestId: string; signal: string }
-    | { v: ServerSignalProtocolVersion; type: "peer-connected"; guestId: string }
-    | { v: ServerSignalProtocolVersion; type: "cancel-guest"; guestId: string };
+    | { type: ServerMediatedMessageType.HostAuth; ticket: string }
+    | { type: ServerMediatedMessageType.RegisterInvite; secret: string }
+    | { type: ServerMediatedMessageType.Offer; guestId: string; signal: string }
+    | { type: ServerMediatedMessageType.PeerConnected; guestId: string }
+    | { type: ServerMediatedMessageType.CancelGuest; guestId: string };
 
 export type GuestToServerMessage =
-    | { v: ServerSignalProtocolVersion; type: "guest-auth"; code: string }
-    | { v: ServerSignalProtocolVersion; type: "answer"; guestId: string; signal: string }
-    | { v: ServerSignalProtocolVersion; type: "abort"; guestId: string };
+    | { type: ServerMediatedMessageType.GuestAuth; code: string }
+    | { type: ServerMediatedMessageType.Answer; guestId: string; signal: string }
+    | { type: ServerMediatedMessageType.Abort; guestId: string };
 
 export type ServerToClientMessage =
-    | { v: ServerSignalProtocolVersion; type: "host-ready"; discoverySha: string; expiresAt: string }
-    | { v: ServerSignalProtocolVersion; type: "invite-registered"; expiresAt: string }
-    | { v: ServerSignalProtocolVersion; type: "authenticated"; guestId: string }
-    | { v: ServerSignalProtocolVersion; type: "guest-joined"; guestId: string }
-    | { v: ServerSignalProtocolVersion; type: "guest-left"; guestId: string }
-    | { v: ServerSignalProtocolVersion; type: "offer"; signal: string }
-    | { v: ServerSignalProtocolVersion; type: "answer"; guestId: string; signal: string }
-    | { v: ServerSignalProtocolVersion; type: "connected" }
-    | { v: ServerSignalProtocolVersion; type: "error"; message: string };
+    | { type: ServerMediatedMessageType.HostReady; discoverySha: string; expiresAt: string }
+    | { type: ServerMediatedMessageType.InviteRegistered; expiresAt: string }
+    | { type: ServerMediatedMessageType.Authenticated; guestId: string }
+    | { type: ServerMediatedMessageType.GuestJoined; guestId: string }
+    | { type: ServerMediatedMessageType.GuestLeft; guestId: string }
+    | { type: ServerMediatedMessageType.Offer; signal: string }
+    | { type: ServerMediatedMessageType.Answer; guestId: string; signal: string }
+    | { type: ServerMediatedMessageType.Connected }
+    | { type: ServerMediatedMessageType.Error; message: string };
 
 export function generateInviteSecret(): string {
     return encodeInviteSecret(randomBigIntBelow(inviteSecretValueCount));
@@ -273,36 +289,50 @@ export function parseServerMediatedMessage(raw: string): ServerToClientMessage {
     } catch {
         throw new Error("The signalling server sent an invalid message.");
     }
-    if (!isRecord(value) || value.v !== serverSignalProtocolVersion || typeof value.type !== "string") {
+    if (!isRecord(value) || typeof value.type !== "string") {
         throw new Error("The signalling server sent an invalid message.");
     }
     switch (value.type) {
-        case "host-ready":
+        case ServerMediatedMessageType.HostReady:
             if (isSha(value.discoverySha) && isIsoDate(value.expiresAt)) {
-                return { v: serverSignalProtocolVersion, type: value.type, discoverySha: value.discoverySha, expiresAt: value.expiresAt };
+                return {
+                    type: ServerMediatedMessageType.HostReady,
+                    discoverySha: value.discoverySha,
+                    expiresAt: value.expiresAt,
+                };
             }
             break;
-        case "invite-registered":
-            if (isIsoDate(value.expiresAt)) return { v: serverSignalProtocolVersion, type: value.type, expiresAt: value.expiresAt };
+        case ServerMediatedMessageType.InviteRegistered:
+            if (isIsoDate(value.expiresAt)) {
+                return { type: ServerMediatedMessageType.InviteRegistered, expiresAt: value.expiresAt };
+            }
             break;
-        case "authenticated":
-        case "guest-joined":
-        case "guest-left":
-            if (isGuestId(value.guestId)) return { v: serverSignalProtocolVersion, type: value.type, guestId: value.guestId };
+        case ServerMediatedMessageType.Authenticated:
+        case ServerMediatedMessageType.GuestJoined:
+        case ServerMediatedMessageType.GuestLeft:
+            if (isGuestId(value.guestId)) {
+                return { type: value.type, guestId: value.guestId };
+            }
             break;
-        case "offer":
-            if (isSignal(value.signal)) return { v: serverSignalProtocolVersion, type: value.type, signal: value.signal };
+        case ServerMediatedMessageType.Offer:
+            if (isSignal(value.signal)) {
+                return { type: ServerMediatedMessageType.Offer, signal: value.signal };
+            }
             break;
-        case "answer":
+        case ServerMediatedMessageType.Answer:
             if (isGuestId(value.guestId) && isSignal(value.signal)) {
-                return { v: serverSignalProtocolVersion, type: value.type, guestId: value.guestId, signal: value.signal };
+                return {
+                    type: ServerMediatedMessageType.Answer,
+                    guestId: value.guestId,
+                    signal: value.signal,
+                };
             }
             break;
-        case "connected":
-            return { v: serverSignalProtocolVersion, type: value.type };
-        case "error":
+        case ServerMediatedMessageType.Connected:
+            return { type: ServerMediatedMessageType.Connected };
+        case ServerMediatedMessageType.Error:
             if (typeof value.message === "string" && value.message.length <= 256) {
-                return { v: serverSignalProtocolVersion, type: value.type, message: value.message };
+                return { type: ServerMediatedMessageType.Error, message: value.message };
             }
             break;
     }
@@ -311,36 +341,47 @@ export function parseServerMediatedMessage(raw: string): ServerToClientMessage {
 
 export function parseHostToServerMessage(raw: string): HostToServerMessage {
     const value = parseClientMessage(raw);
-    if (value.type === "host-auth"
+    if (value.type === ServerMediatedMessageType.HostAuth
         && typeof value.ticket === "string"
         && /^[A-Za-z0-9_-]{43}$/.test(value.ticket)) {
-        return { v: serverSignalProtocolVersion, type: value.type, ticket: value.ticket };
+        return { type: ServerMediatedMessageType.HostAuth, ticket: value.ticket };
     }
-    if (value.type === "register-invite"
+    if (value.type === ServerMediatedMessageType.RegisterInvite
         && typeof value.secret === "string"
         && isValidServerInviteSecret(value.secret)) {
-        return { v: serverSignalProtocolVersion, type: value.type, secret: value.secret };
+        return { type: ServerMediatedMessageType.RegisterInvite, secret: value.secret };
     }
-    if (value.type === "offer" && isGuestId(value.guestId) && isSignal(value.signal)) {
-        return { v: serverSignalProtocolVersion, type: value.type, guestId: value.guestId, signal: value.signal };
+    if (value.type === ServerMediatedMessageType.Offer && isGuestId(value.guestId) && isSignal(value.signal)) {
+        return {
+            type: ServerMediatedMessageType.Offer,
+            guestId: value.guestId,
+            signal: value.signal,
+        };
     }
-    if ((value.type === "peer-connected" || value.type === "cancel-guest")
+    if ((value.type === ServerMediatedMessageType.PeerConnected
+        || value.type === ServerMediatedMessageType.CancelGuest)
         && isGuestId(value.guestId)) {
-        return { v: serverSignalProtocolVersion, type: value.type, guestId: value.guestId };
+        return { type: value.type, guestId: value.guestId };
     }
     throw new Error("The host sent an invalid signalling message.");
 }
 
 export function parseGuestToServerMessage(raw: string): GuestToServerMessage {
     const value = parseClientMessage(raw);
-    if (value.type === "guest-auth" && typeof value.code === "string" && value.code.length <= 16) {
-        return { v: serverSignalProtocolVersion, type: value.type, code: value.code };
+    if (value.type === ServerMediatedMessageType.GuestAuth
+        && typeof value.code === "string"
+        && value.code.length <= 16) {
+        return { type: ServerMediatedMessageType.GuestAuth, code: value.code };
     }
-    if (value.type === "answer" && isGuestId(value.guestId) && isSignal(value.signal)) {
-        return { v: serverSignalProtocolVersion, type: value.type, guestId: value.guestId, signal: value.signal };
+    if (value.type === ServerMediatedMessageType.Answer && isGuestId(value.guestId) && isSignal(value.signal)) {
+        return {
+            type: ServerMediatedMessageType.Answer,
+            guestId: value.guestId,
+            signal: value.signal,
+        };
     }
-    if (value.type === "abort" && isGuestId(value.guestId)) {
-        return { v: serverSignalProtocolVersion, type: value.type, guestId: value.guestId };
+    if (value.type === ServerMediatedMessageType.Abort && isGuestId(value.guestId)) {
+        return { type: ServerMediatedMessageType.Abort, guestId: value.guestId };
     }
     throw new Error("The guest sent an invalid signalling message.");
 }
@@ -352,7 +393,7 @@ function parseClientMessage(raw: string): Record<string, unknown> {
     } catch {
         throw new Error("The client sent an invalid signalling message.");
     }
-    if (!isRecord(value) || value.v !== serverSignalProtocolVersion || typeof value.type !== "string") {
+    if (!isRecord(value) || typeof value.type !== "string") {
         throw new Error("The client sent an invalid signalling message.");
     }
     return value;
