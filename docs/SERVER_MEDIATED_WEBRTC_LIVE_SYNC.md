@@ -56,9 +56,13 @@ Cloudflare Quick Tunnel's `cloudflared` executable is installed by the
 
 When startup succeeds, the terminal prints the local host URL, tunnel URL,
 discovery commit SHA, and invite expiry. Open the printed host URL exactly
-(by default `http://127.0.0.1:3000`) on the host machine. Keep the service
+(by default `http://127.0.0.1:43117`) on the host machine. Keep the service
 running while guests pair. A session expires after 30 minutes; restart the
 service to create a new tunnel and invite.
+
+For local development, the frontend may be served separately at
+`http://127.0.0.1:5500`. Host API and WebSocket requests still go to port 43117;
+guest signalling and the Cloudflare Tunnel use port 43118.
 
 Server and Cloudflare Tunnel output is timestamped to the host machine's local
 time. Startup messages show listener setup, tunnel readiness, discovery
@@ -70,14 +74,17 @@ server checks the guest health endpoint for up to 60 seconds; if propagation is
 still pending, it keeps the tunnel alive and publishes the invite rather than
 discarding the URL. Guests may need to wait briefly before joining.
 
-The host-control listener and guest-signalling listener bind to loopback by
-default:
+The host-control and guest-signalling ports are fixed and bind to loopback:
 
-| Setting                      | Default                                                | Purpose                                                                   |
-| ---------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------- |
-| `HOST_PORT`                  | `3000`                                                 | Serves the host application and local host-control routes.                |
-| `GUEST_PORT`                 | `3001`                                                 | Guest WebSocket signalling and the tunnel health endpoint.                |
-| `GUEST_ALLOWED_ORIGINS`      | `https://cintec-6arts.github.io,http://127.0.0.1:3000` | Comma-separated browser origins allowed to open guest signalling sockets. |
+| Port    | Service                                                                 |
+| ------- | ----------------------------------------------------------------------- |
+| `43117` | Host application, host API, and local host WebSocket.                  |
+| `43118` | Guest WebSocket signalling and the tunnel health endpoint.              |
+| `5500`  | Optional local frontend origin; this port is not used by either server. |
+
+`GUEST_ALLOWED_ORIGINS` defaults to
+`https://cintec-6arts.github.io,http://127.0.0.1:5500,http://127.0.0.1:43117`.
+It can be set to a comma-separated list of browser origins.
 | `MAX_GUESTS`                 | `8`                                                    | Maximum authenticated guests being signalled at the same time.            |
 | `MAX_UNAUTHENTICATED_GUESTS` | `16`                                                   | Maximum unauthenticated guest sockets awaiting a pairing code.            |
 

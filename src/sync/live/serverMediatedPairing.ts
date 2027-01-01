@@ -3,6 +3,7 @@ import {
     generateInviteSecret,
     parsePairingCode,
     parseServerMediatedMessage,
+    serverHostOrigin,
     serverSignalProtocolVersion,
     type ServerToClientMessage,
 } from "#lib/serverMediatedProtocol";
@@ -340,7 +341,7 @@ export function createServerMediatedPairing(dependencies: ServerMediatedPairingD
             || window.location.hostname !== "127.0.0.1") {
             throw new Error("On the host, open the app at its local server address before choosing Host.");
         }
-        const response = await fetcher(new URL("/api/host/claim", window.location.href), {
+        const response = await fetcher(new URL("/api/host/claim", serverHostOrigin), {
             method: "POST",
             cache: "no-store",
         });
@@ -415,7 +416,7 @@ async function openSignalSocket(
 }
 
 function createLocalHostWebSocketUrl(): string {
-    const url = new URL("/ws/host", window.location.href);
+    const url = new URL("/ws/host", serverHostOrigin);
     url.protocol = "ws:";
     return url.toString();
 }

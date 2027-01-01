@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { createDiscoveryCommitMessage } from "#lib/serverMediatedProtocol";
+import {
+    createDiscoveryCommitMessage,
+    serverHostOrigin,
+    serverHostPort,
+} from "#lib/serverMediatedProtocol";
 import { createServerMediatedPairing } from "#src/sync/live/serverMediatedPairing";
 
 const discoverySha = "ab1234567890abcdef1234567890abcdef123456";
@@ -42,9 +46,10 @@ class FakeWebSocket extends EventTarget {
     }
 }
 
-function createFetcher(): typeof fetch {
+function createFetcher(requestedUrls: string[]): typeof fetch {
     return Object.assign(async (input: RequestInfo | URL) => {
         const url = String(input);
+        requestedUrls.push(url);
         if (url.includes("/api/host/claim")) {
             return Response.json({
                 ticket: "a".repeat(43),
@@ -71,6 +76,8 @@ function tick(): Promise<void> {
 
 test("host and guest pairing relay offers and answers over their signalling sockets", async () => {
     const sockets: FakeWebSocket[] = [];
+    const socketUrls: string[] = [];
+    const requestedUrls: string[] = [];
     let pendingHostOffer: { sessionId: string; signal: string } | null = null;
     let pairing: ReturnType<typeof createServerMediatedPairing>;
     let acceptedAnswer = "";
@@ -90,8 +97,9 @@ test("host and guest pairing relay offers and answers over their signalling sock
         setPairingCode: () => {},
         setStatus: () => {},
         showError: (message) => { throw new Error(message); },
-        fetcher: createFetcher(),
-        createWebSocket: () => {
+        fetcher: createFetcher(requestedUrls),
+        createWebSocket: (url) => {
+            socketUrls.push(url);
             const socket = new FakeWebSocket();
             sockets.push(socket);
             return socket as unknown as WebSocket;
@@ -105,7 +113,7 @@ test("host and guest pairing relay offers and answers over their signalling sock
             location: {
                 protocol: "http:",
                 hostname: "127.0.0.1",
-                href: "http://127.0.0.1:3000/",
+                href: "http://127.0.0.1:5500/",
             },
         },
     });
@@ -114,6 +122,8 @@ test("host and guest pairing relay offers and answers over their signalling sock
         const code = await pairing.startHost();
         const hostSocket = sockets[0];
         if (!hostSocket) throw new Error("Host signalling socket was not created.");
+        expect(requestedUrls).toContain(new URL("/api/host/claim", serverHostOrigin).toString());
+        expect(socketUrls[0]).toBe(`ws://127.0.0.1:${serverHostPort}/ws/host`);
         const guestId = crypto.randomUUID();
         hostSocket.emit({ v: 1, type: "guest-joined", guestId });
         await tick();

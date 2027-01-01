@@ -1,5 +1,9 @@
 export const serverDiscoveryRepository = "CINTEC-6arts/upload-bin";
 export const serverDiscoveryBranch = "message-board";
+export const serverHostPort = 43117;
+export const serverGuestPort = 43118;
+export const serverHostOrigin = `http://127.0.0.1:${serverHostPort}`;
+export const serverDevelopmentOrigin = "http://127.0.0.1:5500";
 export const serverDiscoveryMarker = "vex-live-session/v1";
 export const serverInviteLifetimeMs = 30 * 60 * 1000;
 export const serverSignalProtocolVersion = 1;

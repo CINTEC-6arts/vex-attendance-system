@@ -7,7 +7,7 @@ import {
     serverDiscoveryRepository,
     serverSignalProtocolVersion,
 } from "#lib/serverMediatedProtocol";
-import { readServerConfig } from "#server/config";
+import { getHostCorsHeaders, isAllowedHostRequest, readServerConfig } from "#server/config";
 import { GitDiscoveryRepository } from "#server/discovery";
 import {
     formatLocalTimestamp,
@@ -63,9 +63,27 @@ const hostServer = Bun.serve<HostSocketData>({
     async fetch(request, server) {
         const url = new URL(request.url);
         if (url.pathname === "/api/host/claim") {
-            if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
-            if (!isLocalOrigin(request)) return new Response("Forbidden", { status: 403 });
-            if (!relaySession) return new Response("The server is not ready yet.", { status: 503 });
+            const origin = request.headers.get("origin");
+            const corsHeaders = getHostCorsHeaders(origin, config);
+            const allowedRequest = isAllowedHostRequest(origin, request.headers.get("host"), config);
+            if (request.method === "OPTIONS") {
+                if (!allowedRequest) return new Response("Forbidden", { status: 403 });
+                return new Response(null, {
+                    status: 204,
+                    headers: {
+                        ...corsHeaders,
+                        "Access-Control-Allow-Methods": "POST, OPTIONS",
+                        "Access-Control-Allow-Headers": "Content-Type",
+                    },
+                });
+            }
+            if (request.method !== "POST") {
+                return new Response("Method not allowed", { status: 405, headers: corsHeaders });
+            }
+            if (!allowedRequest) return new Response("Forbidden", { status: 403, headers: corsHeaders });
+            if (!relaySession) {
+                return new Response("The server is not ready yet.", { status: 503, headers: corsHeaders });
+            }
             try {
                 const claim = relaySession.issueHostTicket();
                 return Response.json({
@@ -73,13 +91,15 @@ const hostServer = Bun.serve<HostSocketData>({
                     ticketExpiresAt: new Date(claim.expiresAt).toISOString(),
                     discoverySha: relaySession.options.discoverySha,
                     inviteExpiresAt: new Date(relaySession.options.expiresAt).toISOString(),
-                }, { headers: { "Cache-Control": "no-store" } });
+                }, { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
             } catch (error) {
-                return jsonError(error);
+                return jsonError(error, corsHeaders);
             }
         }
         if (url.pathname === "/ws/host") {
-            if (!isLocalOrigin(request)) return new Response("Forbidden", { status: 403 });
+            if (!isAllowedHostRequest(request.headers.get("origin"), request.headers.get("host"), config)) {
+                return new Response("Forbidden", { status: 403 });
+            }
             if (!relaySession) return new Response("The server is not ready yet.", { status: 503 });
             if (server.upgrade(request, {
                 data: { authenticated: false, authenticationTimer: null },
@@ -307,10 +327,10 @@ function sendError(socket: RelaySocket, error: unknown): void {
     }));
 }
 
-function jsonError(error: unknown): Response {
+function jsonError(error: unknown, headers: Record<string, string> = {}): Response {
     const message = error instanceof Error ? error.message : "Unable to claim the host session.";
     const status = error instanceof ServerProtocolError && error.closeCode === 4409 ? 409 : 503;
-    return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store" } });
+    return Response.json({ error: message }, { status, headers: { ...headers, "Cache-Control": "no-store" } });
 }
 
 async function start(): Promise<void> {
