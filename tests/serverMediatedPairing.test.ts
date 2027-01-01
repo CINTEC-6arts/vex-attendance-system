@@ -130,7 +130,7 @@ test("host and guest pairing relay offers and answers over their signalling sock
         hostSocket.emit({ v: 1, type: "answer", guestId, signal: "encoded-answer" });
         await tick();
 
-        expect(code).toMatch(/^[A-F0-9]{2}[A-Z0-9]{6}$/);
+        expect(code).toMatch(/^[A-Z0-9~!@#$%^&*=+<>?]{6}$/);
         expect(hostSocket.sent.some((message) => message.type === "offer" && message.signal === "encoded-offer")).toBe(true);
         expect(acceptedAnswer).toBe("encoded-answer");
         pairing.stop();

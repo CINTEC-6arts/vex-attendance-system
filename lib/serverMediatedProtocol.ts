@@ -8,11 +8,17 @@ export const serverDiscoveryMarker = "vex-live-session/v1";
 export const serverInviteLifetimeMs = 30 * 60 * 1000;
 export const serverSignalProtocolVersion = 1;
 export const maxServerSignalLength = 64 * 1024;
-export const serverInviteSecretLength = 6;
+export const serverInviteSecretLength = 5;
 
 const inviteAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-const pairingCodePattern = /^[A-F0-9]{2}[A-Z0-9]{6}$/;
-const inviteSecretPattern = /^[A-Z0-9]{6}$/;
+const pairingCodeAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789~!@#$%^&*=+<>?";
+const pairingCodePattern = /^[A-Z0-9~!@#$%^&*=+<>?]{6}$/;
+const inviteSecretPattern = /^[A-Z0-9]{5}$/;
+const inviteSecretValueCount = 36n ** BigInt(serverInviteSecretLength);
+const pairingCodeLocatorStates = 2n ** 8n;
+const pairingCodeStateCount = inviteSecretValueCount * pairingCodeLocatorStates;
+const pairingCodeMixMultiplier = 12_345_678_907n;
+const pairingCodeMixInverse = modularInverse(pairingCodeMixMultiplier, pairingCodeStateCount);
 
 export type PairingCode = {
     locator: string;
@@ -68,19 +74,61 @@ export function formatPairingCode(discoverySha: string, secret: string): string 
     if (!/^[a-f0-9]{40}$/i.test(discoverySha) || !inviteSecretPattern.test(secret)) {
         throw new Error("The server pairing code could not be created.");
     }
-    return `${discoverySha.slice(0, 2).toUpperCase()}${secret}`;
+    const locator = BigInt(Number.parseInt(discoverySha.slice(0, 2), 16));
+    const secretValue = BigInt(Number.parseInt(secret, 36));
+    const packedValue = secretValue * pairingCodeLocatorStates + locator;
+    // The reversible permutation diffuses locator changes across the displayed digits.
+    const mixedValue = packedValue * pairingCodeMixMultiplier % pairingCodeStateCount;
+    return encodePairingCodeValue(mixedValue);
 }
 
 export function parsePairingCode(value: string): PairingCode {
     const normalized = value.trim().replace(/[\s-]/g, "").toUpperCase();
     if (!pairingCodePattern.test(normalized)) {
-        throw new Error("Enter the eight-character server pairing code.");
+        throw new Error("Enter the six-character server pairing code.");
     }
+    let mixedValue = 0n;
+    for (const character of normalized) {
+        const digit = pairingCodeAlphabet.indexOf(character);
+        mixedValue = mixedValue * BigInt(pairingCodeAlphabet.length) + BigInt(digit);
+    }
+    if (mixedValue >= pairingCodeStateCount) {
+        throw new Error("Enter the six-character server pairing code.");
+    }
+    const packedValue = mixedValue * pairingCodeMixInverse % pairingCodeStateCount;
+    const locator = Number(packedValue % pairingCodeLocatorStates).toString(16).padStart(2, "0").toUpperCase();
+    const secret = Number(packedValue / pairingCodeLocatorStates).toString(36).toUpperCase().padStart(serverInviteSecretLength, "0");
     return {
-        locator: normalized.slice(0, 2),
-        secret: normalized.slice(2),
+        locator,
+        secret,
         normalized,
     };
+}
+
+function encodePairingCodeValue(value: bigint): string {
+    const characters = Array.from({ length: 6 }, () => pairingCodeAlphabet[0]);
+    let remaining = value;
+    for (let index = characters.length - 1; index >= 0; index -= 1) {
+        const digit = Number(remaining % BigInt(pairingCodeAlphabet.length));
+        characters[index] = pairingCodeAlphabet[digit];
+        remaining /= BigInt(pairingCodeAlphabet.length);
+    }
+    if (remaining !== 0n) throw new Error("The server pairing code could not be created.");
+    return characters.join("");
+}
+
+function modularInverse(value: bigint, modulus: bigint): bigint {
+    let oldRemainder = modulus;
+    let remainder = value;
+    let oldCoefficient = 0n;
+    let coefficient = 1n;
+    while (remainder !== 0n) {
+        const quotient = oldRemainder / remainder;
+        [oldRemainder, remainder] = [remainder, oldRemainder - quotient * remainder];
+        [oldCoefficient, coefficient] = [coefficient, oldCoefficient - quotient * coefficient];
+    }
+    if (oldRemainder !== 1n) throw new Error("The server pairing code could not be created.");
+    return (oldCoefficient % modulus + modulus) % modulus;
 }
 
 export function createDiscoveryCommitMessage(

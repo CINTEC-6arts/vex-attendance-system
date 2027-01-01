@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
+import { formatPairingCode } from "#lib/serverMediatedProtocol";
 import { ServerMediatedRelaySession, ServerProtocolError, type RelaySocket } from "../server/session";
+
+const discoverySha = "ab1234567890abcdef1234567890abcdef123456";
+const validSecret = "A1B2C";
+const validCode = formatPairingCode(discoverySha, validSecret);
+const wrongCode = formatPairingCode(discoverySha, "AAAAA");
 
 class FakeRelaySocket implements RelaySocket {
     readyState = 1;
@@ -19,7 +25,7 @@ class FakeRelaySocket implements RelaySocket {
 test("relay authenticates a guest before routing WebRTC signalling", async () => {
     const now = Date.parse("2026-01-01T00:00:00.000Z");
     const session = new ServerMediatedRelaySession({
-        discoverySha: "ab1234567890abcdef1234567890abcdef123456",
+        discoverySha,
         expiresAt: now + 60_000,
         now: () => now,
     });
@@ -27,9 +33,9 @@ test("relay authenticates a guest before routing WebRTC signalling", async () =>
     const guest = new FakeRelaySocket();
     const claim = session.issueHostTicket();
     session.authenticateHost(host, claim.ticket);
-    await session.registerInvite(host, "A1B2C3");
+    await session.registerInvite(host, validSecret);
     session.openGuest(guest, "guest-ip");
-    const guestId = await session.authenticateGuest(guest, "aba1b2c3");
+    const guestId = await session.authenticateGuest(guest, validCode.toLowerCase());
 
     session.relayOffer(host, guestId, "offer");
     session.relayAnswer(guest, guestId, "answer");
@@ -52,21 +58,21 @@ test("relay authenticates a guest before routing WebRTC signalling", async () =>
 test("invalid pairing attempts are throttled and expired sessions reject host claims", async () => {
     const now = Date.parse("2026-01-01T00:00:00.000Z");
     const session = new ServerMediatedRelaySession({
-        discoverySha: "ab1234567890abcdef1234567890abcdef123456",
+        discoverySha,
         expiresAt: now + 60_000,
         now: () => now,
     });
     const host = new FakeRelaySocket();
     session.authenticateHost(host, session.issueHostTicket().ticket);
-    await session.registerInvite(host, "A1B2C3");
+    await session.registerInvite(host, validSecret);
     for (let attempt = 0; attempt < 5; attempt += 1) {
         const guest = new FakeRelaySocket();
         session.openGuest(guest, "guest-ip");
-        await expect(session.authenticateGuest(guest, "AB000000")).rejects.toBeInstanceOf(ServerProtocolError);
+        await expect(session.authenticateGuest(guest, wrongCode)).rejects.toBeInstanceOf(ServerProtocolError);
     }
     const throttledGuest = new FakeRelaySocket();
     session.openGuest(throttledGuest, "guest-ip");
-    await expect(session.authenticateGuest(throttledGuest, "ABA1B2C3"))
+    await expect(session.authenticateGuest(throttledGuest, wrongCode))
         .rejects.toThrow("Too many pairing attempts. Wait a minute and try again.");
 
     const expired = new ServerMediatedRelaySession({
@@ -80,19 +86,19 @@ test("invalid pairing attempts are throttled and expired sessions reject host cl
 test("a guest socket cannot authenticate twice concurrently", async () => {
     const now = Date.parse("2026-01-01T00:00:00.000Z");
     const session = new ServerMediatedRelaySession({
-        discoverySha: "ab1234567890abcdef1234567890abcdef123456",
+        discoverySha,
         expiresAt: now + 60_000,
         now: () => now,
     });
     const host = new FakeRelaySocket();
     const guest = new FakeRelaySocket();
     session.authenticateHost(host, session.issueHostTicket().ticket);
-    await session.registerInvite(host, "A1B2C3");
+    await session.registerInvite(host, validSecret);
     session.openGuest(guest, "guest-ip");
 
     const results = await Promise.allSettled([
-        session.authenticateGuest(guest, "ABA1B2C3"),
-        session.authenticateGuest(guest, "ABA1B2C3"),
+        session.authenticateGuest(guest, validCode),
+        session.authenticateGuest(guest, validCode),
     ]);
 
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);

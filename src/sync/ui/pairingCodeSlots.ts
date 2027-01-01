@@ -1,7 +1,7 @@
 export function updatePairingCodeSlots(input: HTMLInputElement): void {
     const slots = input.parentElement?.querySelectorAll<HTMLElement>(".server-sync-code-slot");
-    if (!slots || slots.length !== 8) {
-        throw new Error("The pairing code display must contain exactly eight slots.");
+    if (!slots || slots.length !== 6) {
+        throw new Error("The pairing code display must contain exactly six slots.");
     }
 
     const code = input.value.replace(/[\s-]/g, "").toUpperCase().slice(0, slots.length);

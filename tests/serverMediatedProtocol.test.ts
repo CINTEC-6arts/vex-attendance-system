@@ -11,15 +11,32 @@ import {
 const sha = "ab1234567890abcdef1234567890abcdef123456";
 
 test("pairing codes are normalised while preserving the public locator and private secret", () => {
-    const code = formatPairingCode(sha, "A1B2C3");
+    const code = formatPairingCode(sha, "A1B2C");
 
-    expect(code).toBe("ABA1B2C3");
-    expect(parsePairingCode("ab-a1 b2c3")).toEqual({
+    expect(code).toMatch(/^[A-Z0-9~!@#$%^&*=+<>?]{6}$/);
+    expect(parsePairingCode(`${code.slice(0, 3).toLowerCase()}-${code.slice(3)}`)).toEqual({
         locator: "AB",
-        secret: "A1B2C3",
-        normalized: "ABA1B2C3",
+        secret: "A1B2C",
+        normalized: code,
     });
-    expect(() => parsePairingCode("AB123")).toThrow("Enter the eight-character server pairing code.");
+    expect(() => parsePairingCode("??????")).toThrow("Enter the six-character server pairing code.");
+    expect(() => parsePairingCode("AB123")).toThrow("Enter the six-character server pairing code.");
+});
+
+test("the 8-bit locator is diffused across all six pairing-code characters", () => {
+    const codes = Array.from({ length: 256 }, (_, locator) => {
+        const hashPrefix = locator.toString(16).padStart(2, "0");
+        const code = formatPairingCode(`${hashPrefix}${sha.slice(2)}`, "A1B2C");
+        expect(parsePairingCode(code)).toMatchObject({
+            locator: hashPrefix.toUpperCase(),
+            secret: "A1B2C",
+        });
+        return code;
+    });
+
+    for (let position = 0; position < 6; position += 1) {
+        expect(new Set(codes.map((code) => code[position])).size).toBe(50);
+    }
 });
 
 test("discovery records accept only unexpired tunnel records within the invite lifetime", () => {
