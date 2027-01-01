@@ -13,6 +13,7 @@ import {
     type ClientLiveSyncMessageDependencies,
 } from "#src/sync/clientLiveSyncMessages";
 import { HostLiveSyncState, type HostKeepAliveState } from "#src/sync/hostLiveSyncState";
+import { createLiveSyncAuthentication } from "#src/sync/liveSyncAuthentication";
 import {
     createHostLiveSyncOffer,
     type HostLiveSyncOrchestrationDependencies,
@@ -38,12 +39,6 @@ import {
     decodePackedStatuses,
     inspectionStatusCodes,
 } from "#src/sync/snapshotData";
-import {
-    createLiveSyncProof,
-    parseLiveAuthMessage as parseLiveAuthMessageJson,
-    verifyLiveSyncProof,
-    type LiveAuthMessage,
-} from "#lib/liveSyncAuth";
 import { createPermissiveLiveSnapshot } from "#lib/liveSyncPayload";
 import { isRemovedStudentIndices, isSyncDevice, isSyncNotes } from "#lib/syncTypes";
 import {
@@ -70,7 +65,6 @@ import { countRecentLiveSyncHeartbeats } from "#lib/liveSyncPresence";
 import {
     liveAckPrefix,
     liveAuthChallengePrefix,
-    liveAuthResponsePrefix,
     liveDeferredAckPrefix,
     liveDeferredSnapshotPrefix,
     liveDeferredStatusPrefix,
@@ -121,6 +115,22 @@ const pendingSyncChoices = new Map<string, {
     incoming: core.AttendanceStatus;
     sourceDevice: core.SyncDevice | null;
 }>();
+const liveSyncAuthentication = createLiveSyncAuthentication({
+    hostState,
+    clientState,
+    persistedHostPeers,
+    getLocalAuthState: () => ({
+        eventId: core.state.eventId,
+        accessLevel: core.state.accessLevel,
+        proofKey: core.state.liveSyncProofKey,
+        proofRequired: core.state.liveSyncProofRequired,
+    }),
+    rememberHostPeer,
+    persistSession: persistLiveSession,
+    renderHostPeers: renderLiveHostPeers,
+    syncHostPeer: syncLiveHostPeer,
+    syncClientPeer: syncLiveClientPeer,
+});
 const hostMessageDependencies: HostLiveSyncMessageDependencies = {
     state: hostState,
     persistedPeers: persistedHostPeers,
@@ -129,7 +139,7 @@ const hostMessageDependencies: HostLiveSyncMessageDependencies = {
         accessLevel: core.state.accessLevel,
         proofRequired: core.state.liveSyncProofRequired,
     }),
-    handleAuthMessage: handleHostAuthMessage,
+    handleAuthMessage: liveSyncAuthentication.handleHostAuthMessage,
     syncPeer: syncLiveHostPeer,
     parsePeerSyncState: parseLivePeerSyncState,
     rememberPeer: (deviceId, deviceName) => rememberHostPeer(deviceId, deviceName),
@@ -148,7 +158,7 @@ const hostMessageDependencies: HostLiveSyncMessageDependencies = {
 };
 const clientMessageDependencies: ClientLiveSyncMessageDependencies = {
     state: clientState,
-    handleAuthMessage: handleClientAuthMessage,
+    handleAuthMessage: liveSyncAuthentication.handleClientAuthMessage,
     syncPeer: syncLiveClientPeer,
     sendDeviceName: sendClientDeviceName,
     applyRemotePermissiveDowngrade: () => app.applyRemotePermissiveDowngrade(),
@@ -1263,64 +1273,6 @@ async function handleDeferredQueueStatus(raw: string): Promise<void> {
     await refreshDeferredSyncStatus(status.eventId);
 }
 
-function parseLiveAuthMessage(raw: string, prefix: string): LiveAuthMessage {
-    return parseLiveAuthMessageJson(raw.slice(prefix.length));
-}
-
-function createLiveAuthChallenge(eventId: string, sessionId: string): LiveAuthMessage {
-    const bytes = crypto.getRandomValues(new Uint8Array(24));
-    let binary = "";
-    bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
-    const challenge = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    return { eventId, sessionId, challenge };
-}
-
-function livePeerRequiresProof(local: LivePeerSyncState, remote: LivePeerSyncState): boolean {
-    return local.accessLevel === "confidential"
-        && remote.accessLevel === "confidential"
-        && local.eventId !== null
-        && local.eventId === remote.eventId
-        && (local.proofRequired || remote.proofRequired);
-}
-
-async function sendClientAuthChallenge(): Promise<void> {
-    const channel = clientState.channel;
-    const remoteState = clientState.hostSyncState;
-    const sessionId = remoteState?.sessionId;
-    const eventId = remoteState?.eventId;
-    if (!channel || channel.readyState !== "open" || !sessionId || !eventId
-        || core.state.accessLevel !== "confidential" || !core.state.liveSyncProofKey
-        || !remoteState?.proofRequired || !core.state.liveSyncProofRequired
-        || clientState.authenticatedEvent === eventId) return;
-    if (clientState.authChallenge?.eventId === eventId && clientState.authChallenge.sessionId === sessionId) return;
-    const challenge = createLiveAuthChallenge(eventId, sessionId);
-    clientState.authChallenge = challenge;
-    channel.send(liveAuthChallengePrefix + JSON.stringify(challenge));
-}
-
-async function answerLiveAuthChallenge(
-    channel: RTCDataChannel,
-    challenge: LiveAuthMessage,
-    isCurrent: () => boolean,
-): Promise<void> {
-    const key = core.state.liveSyncProofKey;
-    if (!key || !core.state.liveSyncProofRequired
-        || core.state.accessLevel !== "confidential"
-        || core.state.eventId !== challenge.eventId
-        || channel.readyState !== "open") return;
-    const proof = await createLiveSyncProof(
-        key,
-        challenge.eventId,
-        challenge.sessionId,
-        challenge.challenge,
-    );
-    if (!isCurrent() || channel.readyState !== "open"
-        || core.state.liveSyncProofKey !== key
-        || !core.state.liveSyncProofRequired
-        || core.state.accessLevel !== "confidential") return;
-    channel.send(liveAuthResponsePrefix + JSON.stringify({ ...challenge, proof }));
-}
-
 async function syncLiveHostPeer(session: string): Promise<void> {
     const channel = hostState.channels.get(session);
     if (!channel || channel.readyState !== "open") return;
@@ -1332,13 +1284,13 @@ async function syncLiveHostPeer(session: string): Promise<void> {
     }
     const remoteState = hostState.peerSyncStates.get(session);
     if (!remoteState || core.syncRuntime.liveApplyingSnapshot) return;
-    const requiresProof = livePeerRequiresProof(localState, remoteState);
+    const requiresProof = liveSyncAuthentication.peerRequiresProof(localState, remoteState);
     if (requiresProof && localState.proofRequired && remoteState.proofRequired) {
         if (hostState.peerAuthenticatedEvents.get(session) !== localState.eventId) {
             const existing = hostState.authChallenges.get(session);
             const challenge = existing?.eventId === localState.eventId
                 ? existing
-                : createLiveAuthChallenge(localState.eventId!, session);
+                : liveSyncAuthentication.createChallenge(localState.eventId!, session);
             hostState.authChallenges.set(session, challenge);
             channel.send(liveAuthChallengePrefix + JSON.stringify(challenge));
         }
@@ -1382,8 +1334,8 @@ async function syncLiveClientPeerOnce(): Promise<void> {
         clientState.syncStateAnnouncement = localStateText;
     }
     if (!remoteState || core.syncRuntime.liveApplyingSnapshot) return;
-    await sendClientAuthChallenge();
-    const requiresProof = livePeerRequiresProof(localState, remoteState);
+    await liveSyncAuthentication.sendClientAuthChallenge();
+    const requiresProof = liveSyncAuthentication.peerRequiresProof(localState, remoteState);
     const isAuthenticated = !requiresProof
         || (!localState.proofRequired && !remoteState.proofRequired)
         || clientState.authenticatedEvent === localState.eventId;
@@ -1406,88 +1358,6 @@ async function syncLiveClientPeerOnce(): Promise<void> {
         clientState.sendSequence = sequence;
     }
     if (clientState.sendSequence === 0) sendClientDeviceName(channel);
-}
-
-async function handleHostAuthMessage(session: string, channel: RTCDataChannel, message: string): Promise<boolean> {
-    if (message.startsWith(liveAuthChallengePrefix)) {
-        const challenge = parseLiveAuthMessage(message, liveAuthChallengePrefix);
-        if (challenge.sessionId !== session) return true;
-        await answerLiveAuthChallenge(
-            channel,
-            challenge,
-            () => hostState.channels.get(session) === channel,
-        );
-        return true;
-    }
-    if (!message.startsWith(liveAuthResponsePrefix)) return false;
-    const response = parseLiveAuthMessage(message, liveAuthResponsePrefix);
-    const expected = hostState.authChallenges.get(session);
-    const key = core.state.liveSyncProofKey;
-    if (!expected || !key || response.sessionId !== session
-        || response.eventId !== expected.eventId
-        || response.challenge !== expected.challenge
-        || !response.proof
-        || core.state.eventId !== expected.eventId
-        || !core.state.liveSyncProofRequired) return true;
-    const valid = await verifyLiveSyncProof(
-        key,
-        response.eventId,
-        response.sessionId,
-        response.challenge,
-        response.proof,
-    );
-    if (!valid || hostState.channels.get(session) !== channel
-        || hostState.authChallenges.get(session) !== expected) return true;
-    hostState.authChallenges.delete(session);
-    hostState.peerAuthenticatedEvents.set(session, response.eventId);
-    const deviceId = hostState.peerDeviceIds.get(session);
-    if (deviceId) {
-        const peer = rememberHostPeer(deviceId);
-        if (peer.forcedPermissive) {
-            peer.forcedPermissive = false;
-            persistedHostPeers.set(deviceId, peer);
-            hostState.peerForcedPermissive.set(session, false);
-            hostState.forcedPermissiveAcknowledged.delete(session);
-            persistLiveSession();
-        }
-    }
-    renderLiveHostPeers();
-    await syncLiveHostPeer(session);
-    return true;
-}
-
-async function handleClientAuthMessage(channel: RTCDataChannel, message: string): Promise<boolean> {
-    if (message.startsWith(liveAuthChallengePrefix)) {
-        const challenge = parseLiveAuthMessage(message, liveAuthChallengePrefix);
-        if (clientState.channel !== channel || !clientState.hostSyncState
-            || challenge.eventId !== clientState.hostSyncState.eventId
-            || challenge.sessionId !== clientState.hostSyncState.sessionId) return true;
-        await answerLiveAuthChallenge(channel, challenge, () => clientState.channel === channel);
-        await sendClientAuthChallenge();
-        return true;
-    }
-    if (!message.startsWith(liveAuthResponsePrefix)) return false;
-    const response = parseLiveAuthMessage(message, liveAuthResponsePrefix);
-    const expected = clientState.authChallenge;
-    const key = core.state.liveSyncProofKey;
-    if (!expected || !key || response.eventId !== expected.eventId
-        || response.sessionId !== expected.sessionId
-        || response.challenge !== expected.challenge
-        || !response.proof
-        || core.state.eventId !== expected.eventId
-        || !core.state.liveSyncProofRequired) return true;
-    const valid = await verifyLiveSyncProof(
-        key,
-        response.eventId,
-        response.sessionId,
-        response.challenge,
-        response.proof,
-    );
-    if (!valid || clientState.channel !== channel || clientState.authChallenge !== expected) return true;
-    clientState.authChallenge = null;
-    clientState.authenticatedEvent = response.eventId;
-    await syncLiveClientPeer();
-    return true;
 }
 
 async function broadcastLiveSnapshot(): Promise<void> {
@@ -1537,7 +1407,7 @@ async function receiveLiveSnapshot(
         if (!isCurrent()) return;
         if (payload.m === "confidential" && hostSession) {
             if (hostState.peerForcedPermissive.get(hostSession)) return;
-            if (livePeerRequiresProof(localState, peerState)
+            if (liveSyncAuthentication.peerRequiresProof(localState, peerState)
                 && hostState.peerAuthenticatedEvents.get(hostSession) !== localState.eventId) return;
         }
         const dataTier = getLiveSyncDataTier(localState, peerState);
