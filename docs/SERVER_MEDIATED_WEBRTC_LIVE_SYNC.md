@@ -60,6 +60,11 @@ discovery commit SHA, and invite expiry. Open the printed host URL exactly
 running while guests pair. A session expires after 30 minutes; restart the
 service to create a new tunnel and invite.
 
+Server and Cloudflare Tunnel output is timestamped to the host machine's local
+time. Startup messages show listener setup, tunnel readiness, discovery
+publishing, session limits, and local invite expiry. Pairing secrets are never
+logged.
+
 The host-control listener and guest-signalling listener bind to loopback by
 default:
 

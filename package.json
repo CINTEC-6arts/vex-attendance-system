@@ -11,6 +11,7 @@
         "typecheck": "tsc --noEmit"
     },
     "imports": {
+        "#server/*": "./server/*.ts",
         "#src/*": "./src/*.ts",
         "#lib/*": "./lib/*.ts"
     },

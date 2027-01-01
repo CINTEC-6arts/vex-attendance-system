@@ -7,14 +7,21 @@ import {
     serverDiscoveryRepository,
     serverSignalProtocolVersion,
 } from "#lib/serverMediatedProtocol";
-import { readServerConfig } from "./config";
-import { GitDiscoveryRepository } from "./discovery";
+import { readServerConfig } from "#server/config";
+import { GitDiscoveryRepository } from "#server/discovery";
+import {
+    formatLocalTimestamp,
+    log,
+    styleError,
+    styleHighlight,
+    styleURL,
+} from "#server/logger";
 import {
     ServerMediatedRelaySession,
     ServerProtocolError,
     type RelaySocket,
-} from "./session";
-import { startQuickTunnel, type QuickTunnel } from "./tunnel";
+} from "#server/session";
+import { startQuickTunnel, type QuickTunnel } from "#server/tunnel";
 
 const maximumMessageBytes = 64 * 1024;
 const authenticationTimeoutMs = 5_000;
@@ -32,6 +39,7 @@ type GuestSocketData = {
     authenticationTimer: ReturnType<typeof setTimeout> | null;
 };
 
+log("Starting server-mediated WebRTC live sync.");
 const config = readServerConfig();
 const discovery = new GitDiscoveryRepository({
     repository: serverDiscoveryRepository,
@@ -43,6 +51,10 @@ let relaySession: ServerMediatedRelaySession | null = null;
 let tunnel: QuickTunnel | null = null;
 let sessionExpiryTimer: ReturnType<typeof setTimeout> | null = null;
 const guestConnectionAttempts = new Map<string, { startedAt: number; count: number }>();
+
+log(`Host application will listen at ${styleURL(localOrigin(config.hostPort))}.`);
+log(`Guest signalling will listen at ${styleURL(localOrigin(config.guestPort))}.`);
+log(`Discovery target: ${styleHighlight(`${serverDiscoveryRepository}@${serverDiscoveryBranch}`)}.`);
 
 const hostServer = Bun.serve<HostSocketData>({
     hostname: "127.0.0.1",
@@ -133,6 +145,8 @@ const hostServer = Bun.serve<HostSocketData>({
     },
 });
 
+log(`Host application listener is running at ${styleURL(localOrigin(config.hostPort))}.`);
+
 const guestServer = Bun.serve<GuestSocketData>({
     hostname: "127.0.0.1",
     port: config.guestPort,
@@ -218,6 +232,9 @@ const guestServer = Bun.serve<GuestSocketData>({
     },
 });
 
+log(`Guest signalling listener is running at ${styleURL(localOrigin(config.guestPort))}.`);
+log("Local listeners are ready; the host-claim endpoint will become available after discovery publishing.");
+
 async function serveApplication(request: Request): Promise<Response> {
     const requestUrl = new URL(request.url);
     let pathname: string;
@@ -298,12 +315,15 @@ function jsonError(error: unknown): Response {
 
 async function start(): Promise<void> {
     try {
+        log("Checking the Cloudflare Tunnel installation and starting a Quick Tunnel...");
         tunnel = await startQuickTunnel(`http://127.0.0.1:${config.guestPort}`);
         if (shuttingDown) {
             tunnel.stop();
             tunnel = null;
             return;
         }
+        log(`Quick Tunnel is ready at ${styleURL(tunnel.url)}.`);
+        log("Publishing the discovery record with the configured local Git credentials...");
         const session = await discovery.publishSession(tunnel.url);
         if (shuttingDown) {
             tunnel.stop();
@@ -316,11 +336,16 @@ async function start(): Promise<void> {
             maxGuests: config.maxGuests,
             maxUnauthenticatedGuests: config.maxUnauthenticatedGuests,
         });
-        sessionExpiryTimer = setTimeout(shutdown, Math.max(0, Date.parse(session.expiresAt) - Date.now()));
-        console.info(`Server-mediated live sync is ready at ${tunnel.url}`);
-        console.info(`Discovery commit: ${session.sha}`);
-        console.info(`Host UI: ${localOrigin(config.hostPort)}`);
-        console.info(`Invite expires at ${session.expiresAt}`);
+        sessionExpiryTimer = setTimeout(
+            () => shutdown("invite expired"),
+            Math.max(0, Date.parse(session.expiresAt) - Date.now()),
+        );
+        log(`Discovery record published as commit ${styleHighlight(session.sha)}.`);
+        log(`Host UI: ${styleURL(localOrigin(config.hostPort))}.`);
+        log(`Guest signalling is available through ${styleURL(tunnel.url)}.`);
+        log(`Invite expires at local time ${formatLocalTimestamp(session.expiresAt)}.`);
+        log(`Session limits: ${config.maxGuests} signalling guests and ${config.maxUnauthenticatedGuests} unauthenticated connections.`);
+        log(styleHighlight("Server-mediated live sync is ready for hosting."));
     } catch (error) {
         hostServer.stop(true);
         guestServer.stop(true);
@@ -330,9 +355,10 @@ async function start(): Promise<void> {
 }
 
 let shuttingDown = false;
-function shutdown(): void {
+function shutdown(reason: string): void {
     if (shuttingDown) return;
     shuttingDown = true;
+    log(`Shutting down server: ${reason}.`);
     if (sessionExpiryTimer) clearTimeout(sessionExpiryTimer);
     sessionExpiryTimer = null;
     relaySession?.close();
@@ -341,11 +367,11 @@ function shutdown(): void {
     tunnel?.stop();
 }
 
-process.once("SIGINT", shutdown);
-process.once("SIGTERM", shutdown);
+process.once("SIGINT", () => shutdown("SIGINT received"));
+process.once("SIGTERM", () => shutdown("SIGTERM received"));
 
 void start().catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : "Server-mediated sync failed to start.");
-    shutdown();
+    log(styleError(`Server-mediated sync failed to start: ${error instanceof Error ? error.message : String(error)}`));
+    shutdown("startup failure");
     process.exitCode = 1;
 });
