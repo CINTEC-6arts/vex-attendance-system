@@ -1,5 +1,5 @@
-import type { HostLiveSyncState } from "#src/sync/hostLiveSyncState";
-import { LiveSyncRole } from "#src/sync/liveSessionStore";
+import type { HostLiveSyncState } from "#src/sync/live/host/state";
+import { LiveSyncRole } from "#src/sync/live/shared/sessionStore";
 
 export type HostLiveSyncOrchestrationDependencies = {
     state: HostLiveSyncState;

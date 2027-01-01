@@ -10,9 +10,9 @@ import {
     liveAuthChallengePrefix,
     liveAuthResponsePrefix,
 } from "#lib/liveSyncMessage";
-import type { ClientLiveSyncState } from "#src/sync/clientLiveSyncState";
-import type { HostLiveSyncState } from "#src/sync/hostLiveSyncState";
-import type { PersistedHostPeer } from "#src/sync/liveSessionStore";
+import type { ClientLiveSyncState } from "#src/sync/live/client/state";
+import type { HostLiveSyncState } from "#src/sync/live/host/state";
+import type { PersistedHostPeer } from "#src/sync/live/shared/sessionStore";
 
 export type LiveSyncAuthState = {
     eventId: string | null;

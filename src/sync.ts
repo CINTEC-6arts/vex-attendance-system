@@ -1,44 +1,48 @@
 import * as QRCode from "qrcode";
 import * as core from "#src/core";
 import * as app from "#src/app";
-import { BrowserSyncCamera } from "#src/sync/browserCamera";
-import { ClientLiveSyncState } from "#src/sync/clientLiveSyncState";
+import { BrowserSyncCamera } from "#src/sync/snapshot/browserCamera";
+import { ClientLiveSyncState } from "#src/sync/live/client/state";
 import {
     joinLiveSyncHostOffer,
     type ClientLiveSyncOrchestrationDependencies,
-} from "#src/sync/clientLiveSyncOrchestration";
+} from "#src/sync/live/client/orchestration";
 import {
     bindClientLiveSyncChannel,
     type ClientLiveSyncChannelDependencies,
     type ClientLiveSyncMessageDependencies,
-} from "#src/sync/clientLiveSyncMessages";
-import { HostLiveSyncState, type HostKeepAliveState } from "#src/sync/hostLiveSyncState";
-import { createLiveSyncAuthentication } from "#src/sync/liveSyncAuthentication";
+} from "#src/sync/live/client/messages";
+import { HostLiveSyncState } from "#src/sync/live/host/state";
+import { createLiveSyncAuthentication } from "#src/sync/live/shared/authentication";
+import {
+    createLiveSyncKeepAlive,
+    liveKeepAliveTimeoutMs,
+} from "#src/sync/live/shared/keepAlive";
 import {
     createHostLiveSyncOffer,
     type HostLiveSyncOrchestrationDependencies,
-} from "#src/sync/hostLiveSyncOrchestration";
+} from "#src/sync/live/host/orchestration";
 import {
     bindHostLiveSyncChannel,
     type HostLiveSyncChannelDependencies,
     type HostLiveSyncMessageDependencies,
-} from "#src/sync/hostLiveSyncMessages";
-import { QrSnapshotScanner } from "#src/sync/qrSnapshotScanner";
+} from "#src/sync/live/host/messages";
+import { QrSnapshotScanner } from "#src/sync/snapshot/qrScanner";
 import { bindSyncUi } from "#src/sync/uiBindings";
-import { createLocalWebRtcSignal } from "#src/sync/webrtcNegotiation";
+import { createLocalWebRtcSignal } from "#src/sync/live/shared/webrtcNegotiation";
 import {
     bindIncomingWebRtcDataChannel,
     bindWebRtcPeerState,
-} from "#src/sync/webrtcTransport";
-import { BrowserLiveSessionStore, LiveSyncRole, type PersistedHostPeer } from "#src/sync/liveSessionStore";
-import { BrowserLiveRevisionStore } from "#src/sync/liveRevisionStore";
+} from "#src/sync/live/shared/webrtcTransport";
+import { BrowserLiveSessionStore, LiveSyncRole, type PersistedHostPeer } from "#src/sync/live/shared/sessionStore";
+import { BrowserLiveRevisionStore } from "#src/sync/live/shared/revisionStore";
 import { unpackInspectionStatuses } from "#lib/inspectionSync";
 import {
     applyInspectionStatuses,
     createSyncPayload,
     decodePackedStatuses,
     inspectionStatusCodes,
-} from "#src/sync/snapshotData";
+} from "#src/sync/snapshot/data";
 import { createPermissiveLiveSnapshot } from "#lib/liveSyncPayload";
 import { isRemovedStudentIndices, isSyncDevice, isSyncNotes } from "#lib/syncTypes";
 import {
@@ -71,9 +75,6 @@ import {
     liveDeviceCountPrefix,
     liveDeviceNamePrefix,
     liveForcePermissiveMessage,
-    liveHeartbeatMessage,
-    liveKeepAlivePrefix,
-    liveProbeMessage,
     liveResyncRequestMessage,
     liveSnapshotPrefix,
     liveSyncStatePrefix,
@@ -102,10 +103,14 @@ type LivePairingMethod = "qr" | "manual";
 const persistedHostPeers = liveSessionStore.peers;
 let liveRole: LiveSyncRole | null = liveSessionStore.session?.role || null;
 let livePairingMethod: LivePairingMethod = "qr";
-const liveKeepAliveIntervalMs = 30_000;
-const liveKeepAliveTimeoutMs = 60_000;
-const liveKeepAliveCheckIntervalMs = 5_000;
-const liveKeepAliveProbeTimeoutMs = 15_000;
+const liveSyncKeepAlive = createLiveSyncKeepAlive({
+    hostState,
+    clientState,
+    getRole: () => liveRole,
+    broadcastDeviceCount: broadcastLiveDeviceCount,
+    resendDeferredSnapshots,
+    showError: (error) => core.showErrorPopup(error instanceof Error ? error.message : String(error)),
+});
 const intentionallyClosedLiveChannels = new WeakSet<RTCDataChannel>();
 const deferredKeyWarningEvents = new Set<string>();
 let liveSnapshotReceiveQueue: Promise<void> = Promise.resolve();
@@ -936,79 +941,19 @@ function broadcastLiveDeviceCount(force: boolean = false): void {
 }
 
 function clearHostKeepAliveState(session: string): void {
-    const state = hostState.keepAliveStates.get(session);
-    if (!state) return;
-    if (state.probeTimer !== null) window.clearTimeout(state.probeTimer);
-    hostState.keepAliveStates.delete(session);
+    liveSyncKeepAlive.clearHostState(session);
 }
 
 function recordHostKeepAlive(session: string): void {
-    const state = hostState.keepAliveStates.get(session);
-    if (!state) return;
-    state.lastReceivedAt = Date.now();
-    state.probeAttempts = 0;
-    if (state.probeTimer !== null) window.clearTimeout(state.probeTimer);
-    state.probeTimer = null;
-    broadcastLiveDeviceCount();
-}
-
-function sendHostKeepAliveProbe(session: string, state: HostKeepAliveState): void {
-    const channel = hostState.channels.get(session);
-    if (!channel || channel.readyState !== "open") {
-        clearHostKeepAliveState(session);
-        return;
-    }
-    state.probeAttempts += 1;
-    channel.send(liveProbeMessage);
-    state.probeTimer = window.setTimeout(() => {
-        state.probeTimer = null;
-        if (channel.readyState !== "open") {
-            clearHostKeepAliveState(session);
-            return;
-        }
-        if (state.probeAttempts < 2) {
-            sendHostKeepAliveProbe(session, state);
-            return;
-        }
-        clearHostKeepAliveState(session);
-        hostState.peers.get(session)?.close();
-        channel.close();
-    }, liveKeepAliveProbeTimeoutMs);
+    liveSyncKeepAlive.recordHostHeartbeat(session);
 }
 
 function startLiveKeepAlive(): void {
-    if (liveRole === LiveSyncRole.HOST) {
-        if (hostState.keepAliveTimer !== null) return;
-        hostState.keepAliveTimer = window.setInterval(() => {
-            const now = Date.now();
-            hostState.keepAliveStates.forEach((state, session) => {
-                const lastActivityAt = state.lastReceivedAt ?? state.connectedAt;
-                if (state.probeTimer !== null || now - lastActivityAt < liveKeepAliveTimeoutMs) return;
-                sendHostKeepAliveProbe(session, state);
-            });
-            broadcastLiveDeviceCount();
-        }, liveKeepAliveCheckIntervalMs);
-    } else {
-        if (clientState.heartbeatTimer !== null) return;
-        clientState.heartbeatTimer = window.setInterval(() => {
-            if (clientState.channel?.readyState !== "open") return;
-            clientState.channel.send(liveHeartbeatMessage);
-            void resendDeferredSnapshots(clientState.channel).catch((syncError) => {
-                core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-            });
-        }, liveKeepAliveIntervalMs);
-    }
+    liveSyncKeepAlive.start();
 }
 
 function stopLiveKeepAlive(): void {
-    if (clientState.heartbeatTimer !== null) {
-        window.clearInterval(clientState.heartbeatTimer);
-        clientState.heartbeatTimer = null;
-    }
-    if (hostState.keepAliveTimer !== null) {
-        window.clearInterval(hostState.keepAliveTimer);
-        hostState.keepAliveTimer = null;
-    }
+    liveSyncKeepAlive.stop();
 }
 
 function handleLivePeerConnectionState(peer: RTCPeerConnection): void {

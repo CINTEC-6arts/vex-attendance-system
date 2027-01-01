@@ -1,4 +1,4 @@
-import type { BrowserSyncCamera } from "#src/sync/browserCamera";
+import type { BrowserSyncCamera } from "#src/sync/snapshot/browserCamera";
 
 export type QrSnapshotScannerOptions = {
     camera: BrowserSyncCamera;

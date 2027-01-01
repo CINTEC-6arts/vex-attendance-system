@@ -5,9 +5,9 @@ import {
     type LiveAuthMessage,
 } from "#lib/liveSyncAuth";
 import { liveAuthResponsePrefix } from "#lib/liveSyncMessage";
-import { ClientLiveSyncState } from "#src/sync/clientLiveSyncState";
-import { HostLiveSyncState } from "#src/sync/hostLiveSyncState";
-import { createLiveSyncAuthentication } from "#src/sync/liveSyncAuthentication";
+import { ClientLiveSyncState } from "#src/sync/live/client/state";
+import { HostLiveSyncState } from "#src/sync/live/host/state";
+import { createLiveSyncAuthentication } from "#src/sync/live/shared/authentication";
 
 function createChannel(): RTCDataChannel {
     return {

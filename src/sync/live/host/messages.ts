@@ -1,8 +1,8 @@
 import { liveForcePermissiveMessage, parseLiveSyncMessage } from "#lib/liveSyncMessage";
 import type { LivePeerSyncState } from "#lib/liveSyncState";
-import type { HostLiveSyncState } from "#src/sync/hostLiveSyncState";
-import type { PersistedHostPeer } from "#src/sync/liveSessionStore";
-import { bindWebRtcDataChannelEvent } from "#src/sync/webrtcTransport";
+import type { HostLiveSyncState } from "#src/sync/live/host/state";
+import type { PersistedHostPeer } from "#src/sync/live/shared/sessionStore";
+import { bindWebRtcDataChannelEvent } from "#src/sync/live/shared/webrtcTransport";
 
 export type HostLiveSyncMessageDependencies = {
     state: HostLiveSyncState;

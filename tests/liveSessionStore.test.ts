@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { isPersistedLiveSession, LiveSyncRole } from "#src/sync/liveSessionStore";
+import { isPersistedLiveSession, LiveSyncRole } from "#src/sync/live/shared/sessionStore";
 
 test("persisted live sessions accept supported roles and valid peer records", () => {
     expect(isPersistedLiveSession({

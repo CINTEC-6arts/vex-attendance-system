@@ -1,7 +1,7 @@
 import type { LiveSignalDescription } from "#lib/liveSignal";
-import { createLocalWebRtcSignal } from "#src/sync/webrtcNegotiation";
-import type { ClientLiveSyncState } from "#src/sync/clientLiveSyncState";
-import { LiveSyncRole } from "#src/sync/liveSessionStore";
+import { createLocalWebRtcSignal } from "#src/sync/live/shared/webrtcNegotiation";
+import type { ClientLiveSyncState } from "#src/sync/live/client/state";
+import { LiveSyncRole } from "#src/sync/live/shared/sessionStore";
 
 export type ClientLiveSyncOrchestrationDependencies = {
     state: ClientLiveSyncState;

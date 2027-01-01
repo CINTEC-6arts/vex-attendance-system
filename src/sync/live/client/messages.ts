@@ -1,7 +1,7 @@
 import { liveHeartbeatMessage, livePongMessage, parseLiveSyncMessage } from "#lib/liveSyncMessage";
 import type { LivePeerSyncState } from "#lib/liveSyncState";
-import type { ClientLiveSyncState } from "#src/sync/clientLiveSyncState";
-import { bindWebRtcDataChannelEvent } from "#src/sync/webrtcTransport";
+import type { ClientLiveSyncState } from "#src/sync/live/client/state";
+import { bindWebRtcDataChannelEvent } from "#src/sync/live/shared/webrtcTransport";
 
 export type ClientLiveSyncMessageDependencies = {
     state: ClientLiveSyncState;
