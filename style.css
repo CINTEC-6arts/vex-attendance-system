@@ -1625,17 +1625,50 @@ select:focus {
     background: var(--surface-panel);
 }
 
-.server-sync-guest-form {
+.server-sync-option-card {
     display: grid;
-    gap: 8px;
+    align-content: start;
+    gap: 16px;
     min-width: 0;
-    padding: 10px 12px;
+    padding: 18px;
     border: 1px solid var(--line-muted);
-    border-radius: 12px;
-    background: var(--surface-panel);
+    border-radius: 18px;
+    background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 9%, var(--surface-panel)), var(--surface-panel));
 }
 
-.server-sync-guest-form label {
+.server-sync-option-heading {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+}
+
+.server-sync-option-heading > .material-symbols-outlined {
+    display: grid;
+    flex: 0 0 42px;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+    border-radius: 13px;
+    background: color-mix(in srgb, var(--accent) 13%, var(--surface-panel));
+    color: var(--accent);
+    font-size: 22px;
+}
+
+.server-sync-option-heading h3 {
+    margin: 0 0 3px;
+    font-size: 15px;
+}
+
+.server-sync-option-heading p {
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.server-sync-guest-form label,
+.server-sync-code-output label {
     color: var(--ink);
     font-size: 13px;
     font-weight: 700;
@@ -1645,14 +1678,73 @@ select:focus {
 #server-sync-pairing-code {
     box-sizing: border-box;
     width: 100%;
-    min-height: 44px;
-    padding: 10px 12px;
+    min-height: 50px;
+    padding: 10px 14px;
     border: 1px solid var(--line-bright);
-    border-radius: 8px;
+    border-radius: 12px;
     outline: none;
     background: var(--surface-input);
     color: var(--ink);
     font: 14px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.server-sync-guest-form input {
+    text-align: center;
+    letter-spacing: .12em;
+}
+
+#server-sync-code::placeholder {
+    color: var(--muted);
+    font-size: 13px;
+    letter-spacing: normal;
+    opacity: .72;
+}
+
+.server-sync-code-output {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+}
+
+#server-sync-pairing-code {
+    min-height: 58px;
+    border-style: dashed;
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--line-bright));
+    background: color-mix(in srgb, var(--accent) 8%, var(--surface-input));
+    font-size: 21px;
+    font-weight: 800;
+    letter-spacing: .2em;
+    text-align: center;
+}
+
+.action-button.secondary.server-sync-submit-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-width: 0;
+    min-height: 46px;
+    gap: 8px;
+    padding: 0 16px;
+    border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+    border-radius: 11px;
+    background: var(--accent-blue-button);
+    color: var(--white);
+    white-space: nowrap;
+    transition: background-color .15s ease, transform .15s ease;
+}
+
+.action-button.secondary.server-sync-submit-button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent-blue-button) 82%, var(--white));
+}
+
+.action-button.secondary.server-sync-submit-button:active:not(:disabled) {
+    transform: translateY(1px);
+}
+
+.action-button.secondary.server-sync-submit-button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
 }
 
 .server-sync-guest-form input:focus,
@@ -1663,28 +1755,95 @@ select:focus {
 
 .server-sync-actions {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr);
+    align-items: stretch;
     gap: 12px;
     margin: 0 0 12px;
 }
 
-.server-sync-actions > .action-button,
-.server-sync-guest-form > .action-button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+.server-sync-divider {
+    position: relative;
+    display: grid;
+    grid-column: 2;
+    place-items: center;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 800;
+    text-transform: uppercase;
+}
+
+.server-sync-divider::before {
+    position: absolute;
+    top: 12px;
+    bottom: 12px;
+    left: 50%;
+    width: 1px;
+    background: var(--line-muted);
+    content: "";
+}
+
+.server-sync-divider span {
+    position: relative;
+    padding: 7px 4px;
+    border: 1px solid var(--line-muted);
+    border-radius: 999px;
+    background: var(--surface-panel-deep);
+}
+
+.server-sync-guest-form {
+    grid-column: 3;
+}
+
+.server-sync-actions:has(#server-sync-guest-form[hidden]) .server-sync-divider {
+    display: none;
+}
+
+.server-sync-actions:has(#server-sync-guest-form[hidden]) .server-sync-invite-card {
+    grid-column: 1 / -1;
+    width: min(100%, 520px);
+    justify-self: center;
+}
+
+.server-sync-actions:has(#server-sync-disconnect:not([hidden])):not(:has(#server-sync-code-wrap:not([hidden]))) .server-sync-invite-card,
+.server-sync-actions:has(#server-sync-disconnect:not([hidden])):not(:has(#server-sync-code-wrap:not([hidden]))) .server-sync-divider {
+    display: none;
+}
+
+.server-sync-disconnect {
+    grid-column: 1 / -1;
     width: 100%;
     min-height: 44px;
-    gap: 7px;
+}
+
+.action-button.danger.server-sync-disconnect {
+    border: 1px solid var(--danger-border-soft);
+    background: color-mix(in srgb, var(--danger) 17%, var(--surface-panel));
+    color: var(--danger-ink);
+}
+
+.action-button.danger.server-sync-disconnect:hover:not(:disabled),
+.action-button.danger.server-sync-disconnect:focus-visible {
+    background: color-mix(in srgb, var(--danger) 30%, var(--surface-panel));
+    outline: 2px solid var(--danger-light);
+    outline-offset: 2px;
+}
+
+.server-sync-footnote {
+    max-width: 72ch;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.server-sync-actions .action-button[hidden] {
+    display: none;
 }
 
 .server-sync-actions [hidden] {
     display: none;
 }
 
-#server-sync-code-wrap,
 #server-sync-disconnect {
-    grid-column: 1 / -1;
+    box-sizing: border-box;
 }
 
 .live-manual-output label,
@@ -2268,7 +2427,36 @@ select:focus {
         grid-template-columns: 1fr;
     }
 
-    #server-sync-code-wrap,
+    .server-sync-invite-card,
+    .server-sync-divider,
+    .server-sync-guest-form {
+        grid-column: 1;
+    }
+
+    .server-sync-divider {
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+        gap: 12px;
+        min-height: 18px;
+    }
+
+    .server-sync-divider::before {
+        position: static;
+        grid-column: 1;
+        width: auto;
+        height: 1px;
+    }
+
+    .server-sync-divider::after {
+        grid-column: 3;
+        height: 1px;
+        background: var(--line-muted);
+        content: "";
+    }
+
+    .server-sync-divider span {
+        grid-column: 2;
+    }
+
     #server-sync-disconnect {
         grid-column: auto;
     }
