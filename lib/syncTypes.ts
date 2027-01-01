@@ -61,3 +61,13 @@ export function isSyncNotes(value: unknown): value is SyncNotes {
         && Array.isArray(notes.students)
         && notes.students.every(isEntry);
 }
+
+export function isRemovedStudentIndices(value: unknown, recordCount: number): value is number[] {
+    return Array.isArray(value)
+        && value.every((index) =>
+            typeof index === "number"
+            && Number.isInteger(index)
+            && index >= 0
+            && index < recordCount
+        );
+}

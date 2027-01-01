@@ -2,10 +2,16 @@ import * as QRCode from "qrcode";
 import * as core from "#src/core";
 import * as app from "#src/app";
 import { BrowserSyncCamera } from "#src/sync/browserCamera";
-import { packInspectionStatuses, unpackInspectionStatuses } from "#lib/inspectionSync";
+import { unpackInspectionStatuses } from "#lib/inspectionSync";
+import {
+    applyInspectionStatuses,
+    createSyncPayload,
+    decodePackedStatuses,
+    inspectionStatusCodes,
+} from "#src/sync/snapshotData";
 import { createLiveSyncProof, verifyLiveSyncProof } from "#lib/liveSyncAuth";
 import { createPermissiveLiveSnapshot } from "#lib/liveSyncPayload";
-import { isSyncDevice, isSyncNotes } from "#lib/syncTypes";
+import { isRemovedStudentIndices, isSyncDevice, isSyncNotes } from "#lib/syncTypes";
 import {
     compareLiveSyncRevisions,
     decodeLiveSyncRevisions,
@@ -367,96 +373,6 @@ function backToSyncMethods(fromQr: boolean): void {
     core.syncMethodDialog.showModal();
 }
 
-async function createSyncPayload(): Promise<string> {
-    if (!core.state.accessLevel) throw new Error("Enter an event password before syncing.");
-    if (!core.state.eventId) throw new Error("Select an event before syncing.");
-    if (core.state.accessLevel === "confidential" && !core.state.records.length) {
-        throw new Error("Select an event before syncing.");
-    }
-    if (core.state.accessLevel === "permissive" && !core.state.teams.length) {
-        throw new Error("Select an event before syncing team notes.");
-    }
-    const bytes = new Uint8Array(Math.ceil(core.state.records.length / 4));
-    if (core.state.accessLevel === "confidential") {
-        core.state.records.forEach((record, index) => {
-            const statusCode = core.statusCodes[core.getAttendanceStatus(record)];
-            bytes[Math.floor(index / 4)] |= statusCode << ((index % 4) * 2);
-        });
-    }
-    let binary = "";
-    bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
-    const packedStatuses = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    const payload: core.SyncPayload = {
-        v: 6,
-        m: core.state.accessLevel,
-        e: core.state.eventId,
-        h: core.state.accessLevel === "confidential"
-            ? await core.getDatasetHash()
-            : await core.getInspectionDatasetHash(),
-        s: core.state.accessLevel === "confidential" ? packedStatuses : "",
-        i: encodeInspectionStatuses(),
-        r: core.state.accessLevel === "confidential" ? core.getRemovedStudentIndices() : [],
-        d: {
-            id: core.state.deviceId,
-            role: liveRole === LiveSyncRole.HOST ? "hub" : "device",
-        },
-        n: core.getEventNotes(),
-    };
-    return JSON.stringify(payload);
-}
-
-function decodePackedStatuses(value: string): Array<[number, core.AttendanceStatus]> {
-    const padded = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
-    const binary = atob(padded);
-    const requiredBytes = Math.ceil(core.state.records.length / 4);
-    if (binary.length < requiredBytes) throw new Error("This QR code does not contain all attendance statuses.");
-    const statuses: Array<[number, core.AttendanceStatus]> = [];
-    core.state.records.forEach((_, index) => {
-        const statusCode = binary.charCodeAt(Math.floor(index / 4)) >> ((index % 4) * 2) & 3;
-        const status = core.codeStatuses[statusCode];
-        if (status !== core.AttendanceStatus.UNPROCESSED) statuses.push([index, status]);
-    });
-    return statuses;
-}
-
-const inspectionStatusCodes: core.InspectionStatus[] = [
-    core.InspectionStatus.NOT_INSPECTED,
-    core.InspectionStatus.PARTIALLY_INSPECTED,
-    core.InspectionStatus.INSPECTED,
-];
-
-function encodeInspectionStatuses(): string {
-    const teams = core.getEventInspectionTeams();
-    const statusCodes = teams.map((team) =>
-        inspectionStatusCodes.indexOf(core.getTeamInspectionStatus(team.teamCode, team.division))
-    );
-    return packInspectionStatuses(statusCodes);
-}
-
-function applyInspectionStatuses(
-    value: string | undefined,
-    source: "qr-sync" | "live-sync",
-    sourceDevice: core.SyncDevice,
-    preserveNotInspected: boolean = false,
-): void {
-    if (value === undefined) return;
-    const teams = core.getEventInspectionTeams();
-    const statusCodes = unpackInspectionStatuses(value, teams.length);
-    const statuses = teams.map((team, index) => {
-        const status = inspectionStatusCodes[statusCodes[index]];
-        if (!status) throw new Error("This sync payload contains an invalid inspection status.");
-        return { team, status };
-    });
-    let changed = false;
-    statuses.forEach(({ team, status }) => {
-        if (preserveNotInspected && status === core.InspectionStatus.NOT_INSPECTED) return;
-        if (core.getTeamInspectionStatus(team.teamCode, team.division) === status) return;
-        core.setInspectionStatus(team.teamCode, team.division, status, source, sourceDevice);
-        changed = true;
-    });
-    if (changed) core.saveInspection();
-}
-
 function getSnapshotRevisions(payload: core.ParsedSyncPayload): LiveSyncStatusRevisions {
     if ((payload.m !== "permissive" && payload.m !== "confidential")
         || !isLiveSyncMetadata(payload.live, payload.m)) {
@@ -518,18 +434,8 @@ function applyRevisionAwareRemovedStudents(
     core.mergeRemovedStudentIndices([...removed], "live-sync", sourceDevice);
 }
 
-function isRemovedStudentIndices(value: unknown): value is number[] {
-    return Array.isArray(value)
-        && value.every((index) =>
-            typeof index === "number"
-            && Number.isInteger(index)
-            && index >= 0
-            && index < core.state.records.length
-        );
-}
-
 async function refreshSyncQr(): Promise<void> {
-    const payload = await createSyncPayload();
+    const payload = await createSyncPayload(liveRole === LiveSyncRole.HOST ? "hub" : "device");
     await QRCode.toCanvas(core.syncCanvas, payload, { errorCorrectionLevel: "M", margin: 2, width: 320 });
 }
 
@@ -1344,7 +1250,9 @@ async function createPeerSnapshot(
         : getLiveSyncDataTier(localState, remoteState);
     if (!dataTier) return null;
     if (core.state.eventId !== localState.eventId || core.state.accessLevel !== localState.accessLevel) return null;
-    const snapshot = JSON.parse(await createSyncPayload()) as core.SyncPayload;
+    const snapshot = JSON.parse(await createSyncPayload(
+        liveRole === LiveSyncRole.HOST ? "hub" : "device",
+    )) as core.SyncPayload;
     if (snapshot.e !== localState.eventId) return null;
     if (dataTier === "confidential"
         && (snapshot.m !== "confidential" || snapshot.h !== localState.datasetHash)) return null;
@@ -1405,7 +1313,9 @@ async function createAndSendDeferredSnapshot(
         }
         return;
     }
-    const snapshot = await createSyncPayload();
+    const snapshot = await createSyncPayload(
+        liveRole === LiveSyncRole.HOST ? "hub" : "device",
+    );
     const parsed = JSON.parse(snapshot) as core.SyncPayload;
     if (parsed.m !== "confidential" || parsed.h !== localState.datasetHash) return;
     const metadata = {
@@ -2643,7 +2553,7 @@ async function applyLiveSnapshot(
         || typeof payload.h !== "string"
         || typeof payload.s !== "string"
         || (payload.i !== undefined && typeof payload.i !== "string")
-        || !isRemovedStudentIndices(payload.r)
+        || !isRemovedStudentIndices(payload.r, core.state.records.length)
         || !isSyncDevice(payload.d)
         || !isSyncNotes(payload.n)
     ) {
@@ -2738,7 +2648,7 @@ async function applySyncPayload(
         || typeof payload.h !== "string"
         || typeof payload.s !== "string"
         || (payload.i !== undefined && typeof payload.i !== "string")
-        || !isRemovedStudentIndices(payload.r)
+        || !isRemovedStudentIndices(payload.r, core.state.records.length)
         || !isSyncDevice(payload.d)
         || !isSyncNotes(payload.n)
     ) {

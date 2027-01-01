@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { isSyncDevice, isSyncNotes } from "#lib/syncTypes";
+import { isRemovedStudentIndices, isSyncDevice, isSyncNotes } from "#lib/syncTypes";
 
 test("sync device validation accepts supported roles and rejects invalid roles", () => {
     expect(isSyncDevice({ id: "device-1", role: "hub" })).toBe(true);
@@ -22,4 +22,13 @@ test("sync notes validation checks both note groups and entry fields", () => {
     expect(isSyncNotes({ teams: [{ ...note, division: "HS" }], students: [] })).toBe(false);
     expect(isSyncNotes({ teams: [], students: [{ ...note, studentName: 3 }] })).toBe(false);
     expect(isSyncNotes({ teams: [], students: null })).toBe(false);
+});
+
+test("removed-student indices are bounded by the local record count", () => {
+    expect(isRemovedStudentIndices([], 2)).toBe(true);
+    expect(isRemovedStudentIndices([0, 1], 2)).toBe(true);
+    expect(isRemovedStudentIndices([-1], 2)).toBe(false);
+    expect(isRemovedStudentIndices([1.5], 2)).toBe(false);
+    expect(isRemovedStudentIndices([2], 2)).toBe(false);
+    expect(isRemovedStudentIndices("1", 2)).toBe(false);
 });
