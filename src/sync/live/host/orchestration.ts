@@ -1,4 +1,5 @@
 import type { HostLiveSyncState } from "#src/sync/live/host/state";
+import type { LiveSignalDescription } from "#lib/liveSignal";
 import { LiveSyncRole } from "#src/sync/live/shared/sessionStore";
 
 export type HostLiveSyncOrchestrationDependencies = {
@@ -23,6 +24,30 @@ export type HostLiveSyncOrchestrationDependencies = {
     clearKeepAliveState(session: string): void;
     stopKeepAlive(): void;
 };
+
+export type HostLiveSyncAnswerDependencies = {
+    state: HostLiveSyncState;
+    getRole(): LiveSyncRole | null;
+    setMessage(message: string): void;
+    showNotice(message: string): void;
+};
+
+export function createHostLiveSyncAnswerHandler(dependencies: HostLiveSyncAnswerDependencies) {
+    return async function acceptAnswer(payload: LiveSignalDescription): Promise<void> {
+        if (dependencies.getRole() !== LiveSyncRole.HOST) {
+            throw new Error("This device is not hosting live sync.");
+        }
+        if (payload.type !== "answer") throw new Error("Paste or scan a guest answer.");
+        const session = dependencies.state.pendingOfferSession;
+        if (!session) throw new Error("Create an offer before applying its answer.");
+        const peer = dependencies.state.peers.get(session);
+        if (!peer) throw new Error("The current WebRTC offer is no longer active. Generate a new offer.");
+        await peer.setRemoteDescription({ type: payload.type, sdp: payload.sdp });
+        dependencies.state.pendingOfferSession = null;
+        dependencies.setMessage("Connecting live-sync device...");
+        dependencies.showNotice("Answer received. Connecting to the live device...");
+    };
+}
 
 export async function createHostLiveSyncOffer(
     dependencies: HostLiveSyncOrchestrationDependencies,

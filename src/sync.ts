@@ -27,11 +27,17 @@ import { createLiveSignalHandler } from "#src/sync/live/shared/signalHandling";
 import { createLiveSnapshotQueue } from "#src/sync/live/shared/snapshotQueue";
 import { createLivePeerConnectionHandler } from "#src/sync/live/shared/peerConnection";
 import { createDeferredSnapshotValidator } from "#src/sync/live/shared/deferredSnapshotValidation";
+import { createDeferredStatus } from "#src/sync/live/shared/deferredStatus";
+import { createLocalLivePeerState } from "#src/sync/live/shared/peerState";
 import { createSyncCameraFlow } from "#src/sync/ui/cameraFlow";
+import { createLiveSyncPresentation } from "#src/sync/ui/livePresentation";
+import { createLiveQrScanner } from "#src/sync/ui/liveQrScanner";
+import { createLiveSyncDialog } from "#src/sync/ui/liveSyncDialog";
 import { createPeerSnapshotFactory } from "#src/sync/live/shared/peerSnapshot";
 import { createSnapshotMetadataAppender } from "#src/sync/live/shared/snapshotMetadata";
 import { createLiveSnapshotReceiver } from "#src/sync/live/shared/snapshotReceiver";
 import {
+    createHostLiveSyncAnswerHandler,
     createHostLiveSyncOffer,
     type HostLiveSyncOrchestrationDependencies,
 } from "#src/sync/live/host/orchestration";
@@ -40,10 +46,10 @@ import {
     type HostLiveSyncChannelDependencies,
     type HostLiveSyncMessageDependencies,
 } from "#src/sync/live/host/messages";
-import { QrSnapshotScanner } from "#src/sync/snapshot/qrScanner";
 import { createSyncConflictReview } from "#src/sync/snapshot/conflictReview";
 import { createSyncPayloadApplier } from "#src/sync/snapshot/payloadApplication";
 import { bindSyncUi } from "#src/sync/uiBindings";
+import { createSnapshotDialog } from "#src/sync/ui/snapshotDialog";
 import { createLocalWebRtcSignal } from "#src/sync/live/shared/webrtcNegotiation";
 import {
     bindIncomingWebRtcDataChannel,
@@ -60,7 +66,6 @@ import {
 } from "#src/sync/snapshot/data";
 import { createPermissiveLiveSnapshot } from "#lib/liveSyncPayload";
 import {
-    decodeLiveSignalTokenBytes,
     type LiveSignalDescription,
 } from "#lib/liveSignal";
 import {
@@ -69,7 +74,6 @@ import {
     type LivePeerSyncState,
 } from "#lib/liveSyncState";
 import {
-    liveDeferredStatusPrefix,
     liveDeviceNamePrefix,
     liveSnapshotPrefix,
     liveSyncStatePrefix,
@@ -158,6 +162,16 @@ const syncPayloadApplier = createSyncPayloadApplier({
 });
 const hostState = new HostLiveSyncState();
 const clientState = new ClientLiveSyncState(liveSessionStore.session?.hostDeviceId || null);
+const localLivePeerState = createLocalLivePeerState({
+    getEventId: () => core.state.eventId || null,
+    getAccessLevel: () => core.state.accessLevel,
+    getDeviceId: () => core.state.deviceId,
+    getRecordCount: () => core.state.records.length,
+    getTeamCount: () => core.state.teams.length,
+    isProofRequired: () => core.state.liveSyncProofRequired,
+    getDatasetHash: () => core.getDatasetHash(),
+    getInspectionDatasetHash: () => core.getInspectionDatasetHash(),
+});
 const liveSnapshotApplier = createLiveSnapshotApplier({
     clientState,
     revisionStore: liveRevisionStore,
@@ -187,12 +201,120 @@ const liveSnapshotApplier = createLiveSnapshotApplier({
     showSyncToast,
 });
 let liveScanRunner: (() => void) | null = null;
-let lastScannedPayload = "";
-let lastScannedAt = 0;
 type LivePairingMethod = "qr" | "manual";
 const persistedHostPeers = liveSessionStore.peers;
 let liveRole: LiveSyncRole | null = liveSessionStore.session?.role || null;
 let livePairingMethod: LivePairingMethod = "qr";
+const liveQrScanner = createLiveQrScanner({
+    camera: syncCamera,
+    video: core.liveSyncVideo,
+    canvas: core.liveSyncScanCanvas,
+    context: core.liveSyncScanContext,
+    getPairingMethod: () => livePairingMethod,
+    handleLiveSignal: handleLiveQrBytes,
+    applySyncPayload: (raw) => applySyncPayload(raw),
+    showError: (syncError) => core.showErrorPopup(
+        syncError instanceof Error ? syncError.message : String(syncError),
+    ),
+    onScanError: (scanError) => stopAfterScanError(core.liveSyncVideo, scanError),
+});
+const liveSyncDialog = createLiveSyncDialog({
+    getRole: () => liveRole,
+    getPairingMethod: () => livePairingMethod,
+    hasClientPeer: () => clientState.peer !== null,
+    hasHostPeers: () => hostState.peers.size > 0,
+    setLiveScanRunner: (runner) => {
+        liveScanRunner = runner;
+    },
+    syncMethodDialog: core.syncMethodDialog,
+    liveSyncDialog: core.liveSyncDialog,
+    liveSyncCanvas: core.liveSyncCanvas,
+    liveSyncVideo: core.liveSyncVideo,
+    hostButton: core.hostWebRTCButton,
+    joinButton: core.joinWebRTCButton,
+    disconnectButton: core.disconnectWebRTCButton,
+    regenerateLiveQrButton: core.regenerateLiveQrButton,
+    liveSyncMessage: core.liveSyncMessage,
+    liveSyncStatus: core.liveSyncStatus,
+    refreshDeferredStatus: refreshDeferredSyncStatus,
+    lockOrientation: () => syncCameraFlow.lockOrientation(),
+    updatePairingPresentation: updateLivePairingPresentation,
+    broadcastDeviceCount: broadcastLiveDeviceCount,
+    createHostOffer: createLiveHostOffer,
+    applyPairingMethod: applyLivePairingMethod,
+    runLiveScanner: liveQrScanner.run,
+    showError: (syncError) => core.showErrorPopup(syncError),
+});
+const snapshotDialog = createSnapshotDialog({
+    camera: syncCamera,
+    syncMethodDialog: core.syncMethodDialog,
+    syncDialog: core.syncDialog,
+    syncMessage: core.syncMessage,
+    syncCanvas: core.syncCanvas,
+    syncVideo: core.syncVideo,
+    scanCanvas: core.syncScanCanvas,
+    scanContext: core.syncScanContext,
+    lockOrientation: () => syncCameraFlow.lockOrientation(),
+    refreshQr: refreshSyncQr,
+    startCamera: () => startSyncCamera(),
+    applyPayload: (raw) => applySyncPayload(raw),
+    showError: (message) => core.showErrorPopup(message),
+    onScanError: stopAfterScanError,
+});
+const livePresentation = createLiveSyncPresentation({
+    getRole: () => liveRole,
+    getPairingMethod: () => livePairingMethod,
+    getLiveScanRunner: () => liveScanRunner,
+    isLiveCameraScanning: () => syncCamera.isScanning(true),
+    hasLiveCameraStream: () => syncCamera.mediaStream !== null,
+    startLiveCamera: () => startSyncCamera(
+        undefined,
+        core.liveSyncVideo,
+        core.liveCameraSelect,
+        core.liveCameraSelectWrap,
+        true,
+    ),
+    stopCamera: stopSyncCamera,
+    renderHostPeers: renderLiveHostPeers,
+    liveSyncStatus: core.liveSyncStatus,
+    livePairingMethod: core.livePairingMethod,
+    liveHostOfferText: core.liveHostOfferText,
+    liveClientAnswerText: core.liveClientAnswerText,
+    liveQrPanel: core.liveQrPanel,
+    liveScannerPanel: core.liveScannerPanel,
+    liveManualPanel: core.liveManualPanel,
+    liveSyncCanvas: core.liveSyncCanvas,
+    liveSyncVideo: core.liveSyncVideo,
+    liveSyncDialog: core.liveSyncDialog,
+    regenerateLiveQrButton: core.regenerateLiveQrButton,
+    liveHostOfferWrap: core.liveHostOfferWrap,
+    liveHostAnswerForm: core.liveHostAnswerForm,
+    liveClientOfferForm: core.liveClientOfferForm,
+    liveClientAnswerWrap: core.liveClientAnswerWrap,
+    hostButton: core.hostWebRTCButton,
+    joinButton: core.joinWebRTCButton,
+    disconnectButton: core.disconnectWebRTCButton,
+    liveSyncMessage: core.liveSyncMessage,
+    liveHostAnswerText: core.liveHostAnswerText,
+    liveClientOfferText: core.liveClientOfferText,
+    liveHostPeerDialog: core.liveHostPeerDialog,
+    liveSyncSuccessMessage: core.liveSyncSuccessMessage,
+    liveSyncSuccessIcon: core.liveSyncSuccessIcon,
+    liveSyncSuccessDialog: core.liveSyncSuccessDialog,
+    syncToastMessage: core.syncToastMessage,
+    syncToast: core.syncToast,
+    liveSyncIndicator: core.liveSyncIndicator,
+    liveSyncDeviceCount: core.liveSyncDeviceCount,
+    liveDeferredSyncStatus: core.liveDeferredSyncStatus,
+});
+const deferredStatus = createDeferredStatus({
+    hostState,
+    clientState,
+    getRole: () => liveRole,
+    getEventId: () => core.state.eventId,
+    countSnapshots: countDeferredLiveSyncSnapshots,
+    setStatus: livePresentation.setDeferredSyncStatus,
+});
 const syncCameraFlow = createSyncCameraFlow({
     camera: syncCamera,
     syncVideo: core.syncVideo,
@@ -223,6 +345,14 @@ const hostPeerManagement = createHostPeerManagement({
     liveHostPeerList: core.liveHostPeerList,
     setStatus: setLiveSyncStatus,
     setIndicator: setLiveSyncIndicator,
+});
+const acceptHostLiveSyncAnswer = createHostLiveSyncAnswerHandler({
+    state: hostState,
+    getRole: () => liveRole,
+    setMessage: (message) => {
+        core.liveSyncMessage.textContent = message;
+    },
+    showNotice: showLiveSyncNotice,
 });
 const livePeerConnectionHandler = createLivePeerConnectionHandler({
     getRole: () => liveRole,
@@ -549,20 +679,7 @@ function resetFailedLiveJoin(): void {
 }
 
 function resetFailedLiveJoinUi(): void {
-    core.hostWebRTCButton.disabled = false;
-    core.joinWebRTCButton.disabled = false;
-    core.disconnectWebRTCButton.disabled = true;
-    core.liveQrPanel.hidden = true;
-    core.liveScannerPanel.hidden = true;
-    core.liveSyncCanvas.hidden = true;
-    core.liveSyncVideo.hidden = true;
-    core.liveSyncMessage.textContent = "Choose whether this device is hosting or joining.";
-    setLiveSyncStatus("Live sync is disconnected");
-    core.liveHostOfferText.value = "";
-    core.liveHostAnswerText.value = "";
-    core.liveClientOfferText.value = "";
-    core.liveClientAnswerText.value = "";
-    updateLivePairingPresentation();
+    livePresentation.resetFailedJoinUi();
 }
 
 async function lockSyncOrientation(): Promise<void> {
@@ -605,23 +722,7 @@ function disconnectLiveSync(): void {
 }
 
 function resetDisconnectedLiveSyncUi(): void {
-    setLiveSyncIndicator(false, "Live sync inactive");
-    setLiveSyncStatus("Live sync is disconnected");
-    core.liveSyncCanvas.hidden = true;
-    core.liveQrPanel.hidden = true;
-    core.liveScannerPanel.hidden = true;
-    core.liveSyncVideo.hidden = true;
-    core.regenerateLiveQrButton.hidden = true;
-    core.liveSyncMessage.textContent = "Choose whether this device is hosting or joining.";
-    core.disconnectWebRTCButton.disabled = true;
-    core.hostWebRTCButton.disabled = false;
-    core.joinWebRTCButton.disabled = false;
-    core.liveHostOfferText.value = "";
-    core.liveHostAnswerText.value = "";
-    core.liveClientOfferText.value = "";
-    core.liveClientAnswerText.value = "";
-    if (core.liveHostPeerDialog.open) core.liveHostPeerDialog.close();
-    updateLivePairingPresentation();
+    livePresentation.resetDisconnectedUi();
 }
 
 function backToSyncMethods(fromSnapshot: boolean): void {
@@ -634,35 +735,11 @@ async function refreshSyncQr(): Promise<void> {
 }
 
 function setLiveSyncStatus(message: string, connected: boolean = false): void {
-    core.liveSyncStatus.textContent = message;
-    core.liveSyncStatus.classList.toggle("connected", connected);
+    livePresentation.setLiveSyncStatus(message, connected);
 }
 
 async function getLivePeerSyncState(): Promise<LivePeerSyncState> {
-    const eventId = core.state.eventId || null;
-    const accessLevel = core.state.accessLevel;
-    if (!eventId || !accessLevel
-        || (accessLevel === "confidential" && !core.state.records.length)
-        || (accessLevel === "permissive" && !core.state.teams.length)) {
-        return {
-            v: 1,
-            deviceId: core.state.deviceId,
-            eventId,
-            accessLevel: null,
-            proofRequired: false,
-            datasetHash: null,
-            inspectionHash: null,
-        };
-    }
-    return {
-        v: 1,
-        deviceId: core.state.deviceId,
-        eventId,
-        accessLevel,
-        proofRequired: core.state.liveSyncProofRequired,
-        datasetHash: accessLevel === "confidential" ? await core.getDatasetHash() : null,
-        inspectionHash: await core.getInspectionDatasetHash(),
-    };
+    return localLivePeerState.get();
 }
 
 function parseLivePeerSyncState(message: string): LivePeerSyncState {
@@ -670,63 +747,11 @@ function parseLivePeerSyncState(message: string): LivePeerSyncState {
 }
 
 function updateLivePairingPresentation(): void {
-    const manual = livePairingMethod === "manual";
-    core.livePairingMethod.dataset.mode = livePairingMethod;
-    const signal = liveRole === LiveSyncRole.HOST
-        ? core.liveHostOfferText.value
-        : liveRole === LiveSyncRole.CLIENT
-            ? core.liveClientAnswerText.value
-            : "";
-    core.liveQrPanel.hidden = liveRole === null || manual;
-    core.liveScannerPanel.hidden = liveRole === null || manual;
-    core.liveManualPanel.hidden = liveRole === null || !manual;
-    core.liveManualPanel.dataset.layout = manual
-        && liveRole === LiveSyncRole.HOST
-        && Boolean(core.liveHostOfferText.value)
-        ? "split"
-        : "single";
-    core.liveSyncCanvas.hidden = manual || !signal;
-    core.liveSyncVideo.hidden = manual || liveRole === null;
-    if (liveRole === LiveSyncRole.HOST) {
-        core.regenerateLiveQrButton.setAttribute(
-            "aria-label",
-            manual ? "Generate a new offer" : "Generate new QR code",
-        );
-        core.regenerateLiveQrButton.title = manual ? "Generate a new offer" : "Generate new QR code";
-    }
-    core.liveHostOfferWrap.hidden = !manual || liveRole !== LiveSyncRole.HOST || !core.liveHostOfferText.value;
-    core.liveHostAnswerForm.hidden = !manual || liveRole !== LiveSyncRole.HOST || !core.liveHostOfferText.value;
-    core.liveClientOfferForm.hidden = !manual || liveRole !== LiveSyncRole.CLIENT || Boolean(core.liveClientAnswerText.value);
-    core.liveClientAnswerWrap.hidden = !manual || liveRole !== LiveSyncRole.CLIENT || !core.liveClientAnswerText.value;
-    renderLiveHostPeers();
+    livePresentation.updateLivePairingPresentation();
 }
 
 async function applyLivePairingMethod(): Promise<void> {
-    updateLivePairingPresentation();
-    if (liveRole === null) return;
-    if (livePairingMethod === "manual") {
-        stopSyncCamera();
-        updateLivePairingPresentation();
-        return;
-    }
-
-    const signal = liveRole === LiveSyncRole.HOST
-        ? core.liveHostOfferText.value
-        : core.liveClientAnswerText.value;
-    if (signal) {
-        await QRCode.toCanvas(core.liveSyncCanvas, [{
-            mode: "byte",
-            data: decodeLiveSignalTokenBytes(signal),
-        }], {
-            errorCorrectionLevel: "L",
-            margin: 2,
-            width: 420,
-        });
-    }
-    if (!core.liveSyncDialog.open || !liveScanRunner
-        || (syncCamera.isScanning(true) && syncCamera.mediaStream !== null)) return;
-    await startSyncCamera(undefined, core.liveSyncVideo, core.liveCameraSelect, core.liveCameraSelectWrap, true);
-    liveScanRunner();
+    return livePresentation.applyPairingMethod();
 }
 
 function showLiveSyncNotice(
@@ -734,93 +759,27 @@ function showLiveSyncNotice(
     state: "success" | "warning" | "info" = "success",
     icon: string = state === "success" ? "check_circle" : "info",
 ): void {
-    core.liveSyncSuccessMessage.textContent = message;
-    core.liveSyncSuccessIcon.textContent = icon;
-    core.liveSyncSuccessDialog.dataset.state = state;
-    if (!core.liveSyncSuccessDialog.open) core.liveSyncSuccessDialog.showModal();
+    livePresentation.showLiveSyncNotice(message, state, icon);
 }
-
-let syncToastTimer: number | null = null;
 
 function showSyncToast(message: string, hasOverrides: boolean = false): void {
-    core.syncToastMessage.textContent = message;
-    core.syncToast.classList.toggle("has-overrides", hasOverrides);
-    core.syncToast.hidden = false;
-    if (syncToastTimer !== null) window.clearTimeout(syncToastTimer);
-    syncToastTimer = window.setTimeout(() => {
-        core.syncToast.hidden = true;
-        syncToastTimer = null;
-    }, 7000);
-}
-
-function isSupportedSyncPayloadText(value: string): boolean {
-    const raw = value.startsWith(liveSnapshotPrefix) ? value.slice(liveSnapshotPrefix.length) : value;
-    let payload: unknown;
-    try {
-        payload = JSON.parse(raw);
-    } catch {
-        return false;
-    }
-    if (!payload || typeof payload !== "object") return false;
-    const parsed = payload as Partial<core.ParsedSyncPayload>;
-    return parsed.v === 6
-        && (parsed.m === "confidential" || parsed.m === "permissive")
-        && typeof parsed.e === "string"
-        && typeof parsed.h === "string"
-        && typeof parsed.s === "string";
+    livePresentation.showSyncToast(message, hasOverrides);
 }
 
 function setLiveSyncIndicator(active: boolean, detail: string, deviceCount: number = 0): void {
-    const canManageHostPeers = liveRole === LiveSyncRole.HOST;
-    core.liveSyncIndicator.hidden = !active && !canManageHostPeers;
-    const label = canManageHostPeers ? `${detail}. View connected clients.` : detail;
-    core.liveSyncIndicator.setAttribute("aria-label", label);
-    core.liveSyncIndicator.title = label;
-    core.liveSyncDeviceCount.textContent = String(deviceCount);
+    livePresentation.setLiveSyncIndicator(active, detail, deviceCount);
 }
 
 function setDeferredSyncStatus(message: string): void {
-    core.liveDeferredSyncStatus.textContent = message;
-    core.liveDeferredSyncStatus.hidden = !message;
+    livePresentation.setDeferredSyncStatus(message);
 }
 
 async function refreshDeferredSyncStatus(eventId: string = core.state.eventId): Promise<void> {
-    if (!eventId) {
-        setDeferredSyncStatus("");
-        return;
-    }
-    if (liveRole === LiveSyncRole.HOST) {
-        const count = await countDeferredLiveSyncSnapshots("inbox", eventId);
-        setDeferredSyncStatus(count
-            ? `${count} encrypted confidential update${count === 1 ? "" : "s"} waiting to be reconciled.`
-            : "");
-        return;
-    }
-    if (liveRole === LiveSyncRole.CLIENT) {
-        const outboxCount = await countDeferredLiveSyncSnapshots("outbox", eventId);
-        if (outboxCount) {
-            setDeferredSyncStatus(
-                `${outboxCount} encrypted confidential update${outboxCount === 1 ? "" : "s"} waiting to reach the host.`,
-            );
-            return;
-        }
-        const hostCount = clientState.deferredHostCounts.get(eventId) || 0;
-        setDeferredSyncStatus(hostCount
-            ? `The host is holding ${hostCount} encrypted confidential update${hostCount === 1 ? "" : "s"} for reconciliation.`
-            : "");
-        return;
-    }
-    setDeferredSyncStatus("");
+    return deferredStatus.refresh(eventId);
 }
 
 function broadcastDeferredQueueStatus(eventId: string, pendingCount: number): void {
-    if (liveRole !== LiveSyncRole.HOST) return;
-    const message = liveDeferredStatusPrefix + JSON.stringify({ eventId, pendingCount });
-    hostState.channels.forEach((channel, session) => {
-        if (channel.readyState !== "open"
-            || hostState.peerSyncStates.get(session)?.eventId !== eventId) return;
-        channel.send(message);
-    });
+    deferredStatus.broadcast(eventId, pendingCount);
 }
 
 function getOpenHostChannelCount(): number {
@@ -960,16 +919,7 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
 }
 
 async function acceptLiveHostAnswer(payload: LiveSignalDescription): Promise<void> {
-    if (liveRole !== LiveSyncRole.HOST) throw new Error("This device is not hosting live sync.");
-    if (payload.type !== "answer") throw new Error("Paste or scan a guest answer.");
-    const session = hostState.pendingOfferSession;
-    if (!session) throw new Error("Create an offer before applying its answer.");
-    const peer = hostState.peers.get(session);
-    if (!peer) throw new Error("The current WebRTC offer is no longer active. Generate a new offer.");
-    await peer.setRemoteDescription({ type: payload.type, sdp: payload.sdp });
-    hostState.pendingOfferSession = null;
-    core.liveSyncMessage.textContent = "Connecting live-sync device...";
-    showLiveSyncNotice("Answer received. Connecting to the live device...");
+    return acceptHostLiveSyncAnswer(payload);
 }
 
 async function handleLiveQr(raw: string): Promise<boolean> {
@@ -1029,101 +979,11 @@ async function applySyncPayload(
 }
 
 async function openQrSnapshotSync(): Promise<void> {
-    core.syncMethodDialog.close();
-    core.syncMessage.textContent = "Preparing sync QR code and camera...";
-    core.syncCanvas.hidden = false;
-    core.syncVideo.hidden = false;
-    core.syncDialog.showModal();
-    void lockSyncOrientation();
-    await refreshSyncQr();
-    await startSyncCamera();
-    core.syncMessage.textContent = "Show this QR code to another device or scan its QR code.";
-    new QrSnapshotScanner({
-        camera: syncCamera,
-        video: core.syncVideo,
-        canvas: core.syncScanCanvas,
-        context: core.syncScanContext,
-        onPayload: applySyncPayload,
-        onPayloadError: (syncError) => {
-            core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-        },
-        onScanError: (scanError) => stopAfterScanError(core.syncVideo, scanError),
-    }).start();
+    await snapshotDialog.open();
 }
 
 async function openLiveSync(): Promise<void> {
-    core.syncMethodDialog.close();
-    core.liveSyncDialog.showModal();
-    void refreshDeferredSyncStatus().catch((syncError) => {
-        core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-    });
-    void lockSyncOrientation();
-    if (liveRole === null) {
-        core.liveSyncCanvas.hidden = true;
-        core.liveSyncVideo.hidden = true;
-        core.liveSyncMessage.textContent = "Choose whether this device is hosting or joining.";
-    } else {
-        const isHost = liveRole === LiveSyncRole.HOST;
-        core.hostWebRTCButton.disabled = true;
-        core.joinWebRTCButton.disabled = true;
-        core.disconnectWebRTCButton.disabled = false;
-        core.liveSyncCanvas.hidden = false;
-        core.liveSyncVideo.hidden = false;
-        core.liveSyncMessage.textContent = !isHost && !clientState.peer
-            ? "Scan the host's fresh offer to reconnect this device."
-            : core.liveSyncStatus.textContent;
-        core.regenerateLiveQrButton.hidden = !isHost;
-        core.regenerateLiveQrButton.setAttribute(
-            "aria-label",
-            livePairingMethod === "qr" ? "Generate new QR code" : "Generate a new offer",
-        );
-        core.regenerateLiveQrButton.title = livePairingMethod === "qr" ? "Generate new QR code" : "Generate a new offer";
-    }
-    updateLivePairingPresentation();
-    if (liveRole === LiveSyncRole.HOST) {
-        broadcastLiveDeviceCount(true);
-    }
-    liveScanRunner = null;
-    const scan = async (): Promise<void> => {
-        if (!syncCamera.isScanning(true) || !syncCamera.mediaStream
-            || core.liveSyncVideo.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
-        let detected: { data: string; bytes: Uint8Array } | undefined;
-        try {
-            detected = syncCamera.detectLiveQrCode(
-                core.liveSyncVideo,
-                core.liveSyncScanCanvas,
-                core.liveSyncScanContext,
-            );
-        } catch (scanError) {
-            stopAfterScanError(core.liveSyncVideo, scanError);
-            return;
-        }
-        if (!syncCamera.isScanning(true) || livePairingMethod !== "qr") return;
-        if (detected) {
-            const now = Date.now();
-            const scanKey = detected.bytes.join(",");
-            if (scanKey !== lastScannedPayload || now - lastScannedAt > 1500) {
-                lastScannedPayload = scanKey;
-                lastScannedAt = now;
-                try {
-                    if (!await handleLiveQrBytes(detected.bytes)) {
-                        if (isSupportedSyncPayloadText(detected.data)) {
-                            await applySyncPayload(detected.data);
-                        }
-                    }
-                } catch (syncError) {
-                    core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
-                }
-            }
-        }
-        requestAnimationFrame(() => { void scan(); });
-    };
-    liveScanRunner = () => { void scan(); };
-    if (liveRole === LiveSyncRole.HOST && hostState.peers.size === 0) {
-        await createLiveHostOffer();
-        return;
-    }
-    await applyLivePairingMethod();
+    await liveSyncDialog.open();
 }
 
 bindSyncUi({
