@@ -77,7 +77,7 @@ function tick(): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-test("host and guest pairing relay offers and answers over their signalling sockets", async () => {
+test("published host and guest pair over their signalling sockets", async () => {
     const sockets: FakeWebSocket[] = [];
     const socketUrls: string[] = [];
     const requestedUrls: string[] = [];
@@ -114,9 +114,9 @@ test("host and guest pairing relay offers and answers over their signalling sock
         configurable: true,
         value: {
             location: {
-                protocol: "http:",
-                hostname: "127.0.0.1",
-                href: "http://127.0.0.1:5500/",
+                protocol: "https:",
+                hostname: "cintec-6arts.github.io",
+                href: "https://cintec-6arts.github.io/vex-attendance-system/",
             },
         },
     });

@@ -352,7 +352,7 @@ async function start(): Promise<void> {
             Math.max(0, Date.parse(session.expiresAt) - Date.now()),
         );
         log(`Pushed discovery record: ${styleHighlight(session.sha)}.`);
-        log(`Host UI: ${styleURL(localOrigin(config.hostPort))}.`);
+        log(`Host control endpoint: ${styleURL(localOrigin(config.hostPort))}.`);
         log(`Guest signalling is available through ${styleURL(tunnel.url)}.`);
         log(`Invite expires at local time ${formatLocalTimestamp(session.expiresAt)}.`);
         log(`Session limits: ${config.maxGuests} signalling guests and ${config.maxUnauthenticatedGuests} unauthenticated connections.`);

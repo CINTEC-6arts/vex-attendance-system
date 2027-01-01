@@ -328,10 +328,6 @@ export function createServerMediatedPairing(dependencies: ServerMediatedPairingD
     }
 
     async function claimHost(): Promise<HostClaim> {
-        if (window.location.protocol !== "http:"
-            || window.location.hostname !== "127.0.0.1") {
-            throw new Error("On the host, open the app at its local server address before choosing Host.");
-        }
         const response = await fetcher(new URL("/api/host/claim", serverHostOrigin), {
             method: "POST",
             cache: "no-store",

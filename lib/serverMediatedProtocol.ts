@@ -4,6 +4,7 @@ export const serverHostPort = 43117;
 export const serverGuestPort = 43118;
 export const serverHostOrigin = `http://127.0.0.1:${serverHostPort}`;
 export const serverDevelopmentOrigin = "http://127.0.0.1:5500";
+export const serverPublishedOrigin = "https://cintec-6arts.github.io";
 export const serverDiscoveryMarker = "vex-live-session";
 export const serverInviteLifetimeMs = 30 * 60 * 1000;
 export const maxServerSignalLength = 64 * 1024;

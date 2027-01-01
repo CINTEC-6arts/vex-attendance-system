@@ -3,6 +3,7 @@ import {
     serverGuestPort,
     serverHostOrigin,
     serverHostPort,
+    serverPublishedOrigin,
 } from "#lib/serverMediatedProtocol";
 
 export type ServerConfig = {
@@ -15,11 +16,11 @@ export type ServerConfig = {
 };
 
 export function readServerConfig(environment: NodeJS.ProcessEnv = process.env): ServerConfig {
-    const allowedHostOrigins = new Set([serverHostOrigin, serverDevelopmentOrigin]);
+    const allowedHostOrigins = new Set([serverHostOrigin, serverDevelopmentOrigin, serverPublishedOrigin]);
     const allowedGuestOrigins = new Set(
         (environment.GUEST_ALLOWED_ORIGINS
             || [
-                "https://cintec-6arts.github.io",
+                serverPublishedOrigin,
                 serverDevelopmentOrigin,
                 serverHostOrigin,
             ].join(","))

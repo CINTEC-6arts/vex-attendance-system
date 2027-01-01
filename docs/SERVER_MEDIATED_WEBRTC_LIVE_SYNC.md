@@ -8,16 +8,19 @@ existing WebRTC DataChannel protocol.
 
 ## How it works
 
-The host runs the application and signalling service on the same machine. The
-service starts a Cloudflare Quick Tunnel for its guest-signalling listener and
-publishes a short-lived discovery record as a commit to
-`CINTEC-6arts/upload-bin`, on the `message-board` branch.
+The host runs the signalling service on the same machine as the host browser.
+Both host and guests use the published GitHub Pages application. The host page
+connects to the local host-control endpoint, while the service starts a
+Cloudflare Quick Tunnel for guest signalling and publishes a short-lived
+discovery record as a commit to `CINTEC-6arts/upload-bin`, on the
+`message-board` branch.
 
-The host opens the local application, selects **Server-mediated WebRTC Live
-Sync**, and chooses **Host from this machine**. The browser claims the host
-session, creates a random invite secret, and registers it over a local
-host-control WebSocket. It then displays an eight-character code to share
-privately with guests.
+The host opens the published application, selects **Server-mediated WebRTC
+Live Sync**, and chooses **Host from this machine**. The browser claims the
+host session and opens its host-control WebSocket at the local server address
+(by default `http://127.0.0.1:43117`). It creates a random invite secret,
+registers it with the service, and displays a code to share privately with
+guests.
 
 Guests open the hosted application, select the same sync method, and enter the
 code. Their browser searches recent discovery commits using the code's
@@ -54,9 +57,10 @@ browser.
 Cloudflare Quick Tunnel's `cloudflared` executable is installed by the
 `cloudflared` package when the service starts.
 
-When startup succeeds, the terminal prints the local host URL, tunnel URL,
-discovery commit SHA, and invite expiry. Open the printed host URL exactly
-(by default `http://127.0.0.1:43117`) on the host machine. Keep the service
+When startup succeeds, the terminal prints the local host-control URL, tunnel
+URL, discovery commit SHA, and invite expiry. Keep the host browser on the
+published GitHub Pages application; do not open the local host-control URL as a
+web page. The host uses that URL only for signalling requests. Keep the service
 running while guests pair. A session expires after 30 minutes; restart the
 service to create a new tunnel and invite.
 
@@ -78,7 +82,7 @@ The host-control and guest-signalling ports are fixed and bind to loopback:
 
 | Port    | Service                                                                 |
 | ------- | ----------------------------------------------------------------------- |
-| `43117` | Host application, host API, and local host WebSocket.                  |
+| `43117` | Local host API and host WebSocket; the host page remains on GitHub Pages. |
 | `43118` | Guest WebSocket signalling and the tunnel health endpoint.              |
 | `5500`  | Optional local frontend origin; this port is not used by either server. |
 
@@ -120,10 +124,13 @@ explicitly so the guest can retry or request a fresh code.
 
 ## Network and browser requirements
 
-The host browser must use the local URL printed by the service. Host claim
-requests are accepted only from that exact loopback origin and host header.
-The tunnel exposes only the guest-signalling listener; it does not expose the
-host-control endpoint.
+The host browser stays on the published HTTPS application and connects to the
+local host-control endpoint. Host claim and WebSocket requests are accepted
+only from the published application, local development origin, or local
+host-control origin, and only when addressed to the exact loopback host header.
+The browser may ask permission for the published site to access the local
+network; allow that access for the host to connect. The tunnel exposes only the
+guest-signalling listener; it does not expose the host-control endpoint.
 
 Guest WebSocket requests must use an origin in `GUEST_ALLOWED_ORIGINS`. The
 default includes the hosted application origin. If the application is hosted
