@@ -20,6 +20,7 @@ import {
 } from "#src/sync/live/shared/keepAlive";
 import { createDeferredSync } from "#src/sync/live/shared/deferredSync";
 import { createDeferredReconciliation } from "#src/sync/live/shared/deferredReconciliation";
+import { createLiveRevisionReconciliation } from "#src/sync/live/shared/revisionReconciliation";
 import {
     createHostLiveSyncOffer,
     type HostLiveSyncOrchestrationDependencies,
@@ -49,11 +50,9 @@ import { createPermissiveLiveSnapshot } from "#lib/liveSyncPayload";
 import { isRemovedStudentIndices, isSyncDevice, isSyncNotes } from "#lib/syncTypes";
 import {
     compareLiveSyncRevisions,
-    decodeLiveSyncRevisions,
     encodeLiveSyncRevisions,
     isLiveSyncMetadata,
     type LiveSyncMetadata,
-    type LiveSyncRevision,
     type LiveSyncStatusRevisions,
 } from "#lib/liveSyncRevision";
 import {
@@ -86,6 +85,23 @@ import {
 
 const syncCamera = new BrowserSyncCamera();
 const liveRevisionStore = new BrowserLiveRevisionStore();
+const liveRevisionReconciliation = createLiveRevisionReconciliation({
+    revisionStore: liveRevisionStore,
+    getRecordCount: () => core.state.records.length,
+    getInspectionTeamCount: () => core.getEventInspectionTeams().length,
+    getInspectionTeams: () => core.getEventInspectionTeams(),
+    getRemovedStudentIndices: () => core.getRemovedStudentIndices(),
+    getTeamInspectionStatus: (teamCode, division) =>
+        core.getTeamInspectionStatus(teamCode, division),
+    setInspectionStatus: (teamCode, division, status, sourceDevice) =>
+        core.setInspectionStatus(teamCode, division, status, "live-sync", sourceDevice),
+    saveInspection: () => core.saveInspection(),
+    mergeRemovedStudentIndices: (indices, sourceDevice) =>
+        core.mergeRemovedStudentIndices(indices, "live-sync", sourceDevice),
+    unpackInspectionStatuses,
+    inspectionStatusCodes,
+    notInspectedStatus: core.InspectionStatus.NOT_INSPECTED,
+});
 const liveSessionStore = new BrowserLiveSessionStore(core.showErrorPopup);
 const hostState = new HostLiveSyncState();
 const clientState = new ClientLiveSyncState(liveSessionStore.session?.hostDeviceId || null);
@@ -494,78 +510,6 @@ function backToSyncMethods(fromSnapshot: boolean): void {
     if (fromSnapshot) core.syncDialog.close();
     else core.liveSyncDialog.close();
     core.syncMethodDialog.showModal();
-}
-
-function getSnapshotRevisions(payload: core.ParsedSyncPayload): LiveSyncStatusRevisions {
-    if ((payload.m !== "permissive" && payload.m !== "confidential")
-        || !isLiveSyncMetadata(payload.live, getLiveRevisionLengths(payload.m))) {
-        throw new Error("The live sync snapshot does not contain valid revisions.");
-    }
-    return decodeLiveSyncRevisions(payload.live.revisions, {
-        attendance: payload.m === "confidential" ? core.state.records.length : 0,
-        inspection: core.getEventInspectionTeams().length,
-        removedStudents: payload.m === "confidential" ? core.state.records.length : 0,
-    });
-}
-
-function getLiveRevisionLengths(accessLevel: core.AccessLevel): {
-    attendance: number;
-    inspection: number;
-    removedStudents: number;
-} {
-    const confidential = accessLevel === "confidential";
-    return {
-        attendance: confidential ? core.state.records.length : 0,
-        inspection: core.getEventInspectionTeams().length,
-        removedStudents: confidential ? core.state.records.length : 0,
-    };
-}
-
-function applyRevisionAwareInspectionStatuses(
-    value: string | undefined,
-    incomingRevisions: LiveSyncRevision[],
-    preserveNotInspected: boolean,
-    sourceDevice: core.SyncDevice,
-): void {
-    if (value === undefined) return;
-    liveRevisionStore.synchronize();
-    const teams = core.getEventInspectionTeams();
-    const statusCodes = unpackInspectionStatuses(value, teams.length);
-    let changed = false;
-    teams.forEach((team, index) => {
-        const status = inspectionStatusCodes[statusCodes[index]];
-        const incomingRevision = incomingRevisions[index];
-        if (!status || !incomingRevision) {
-            throw new Error("This live sync contains invalid inspection revisions.");
-        }
-        if (compareLiveSyncRevisions(incomingRevision, liveRevisionStore.getRevision("inspection", index)) <= 0) return;
-        if (!(preserveNotInspected && status === core.InspectionStatus.NOT_INSPECTED)
-            && core.getTeamInspectionStatus(team.teamCode, team.division) !== status) {
-            core.setInspectionStatus(team.teamCode, team.division, status, "live-sync", sourceDevice);
-            changed = true;
-        }
-        liveRevisionStore.acceptIncomingRevision("inspection", index, incomingRevision);
-    });
-    if (changed) core.saveInspection();
-}
-
-function applyRevisionAwareRemovedStudents(
-    removedIndices: number[],
-    incomingRevisions: LiveSyncRevision[],
-    sourceDevice: core.SyncDevice,
-): void {
-    liveRevisionStore.synchronize();
-    const removed = new Set(core.getRemovedStudentIndices());
-    const incomingRemoved = new Set(removedIndices);
-    core.state.records.forEach((record, index) => {
-        const incomingRevision = incomingRevisions[index];
-        if (!incomingRevision) throw new Error("This live sync contains invalid student revisions.");
-        if (compareLiveSyncRevisions(incomingRevision, liveRevisionStore.getRevision("removedStudents", index)) <= 0) return;
-        if (incomingRemoved.has(index)) removed.add(index);
-        else removed.delete(index);
-        liveRevisionStore.acceptIncomingRevision("removedStudents", index, incomingRevision);
-    });
-    core.mergeRemovedStudentIndices([...removed], "live-sync", sourceDevice);
 }
 
 async function refreshSyncQr(): Promise<void> {
@@ -1186,7 +1130,7 @@ async function receiveLiveSnapshot(
         const peerState = remoteState || clientState.hostSyncState;
         if (!peerState || !payload.e || payload.e !== core.state.eventId) return;
         if ((payload.m !== "permissive" && payload.m !== "confidential")
-            || !isLiveSyncMetadata(payload.live, getLiveRevisionLengths(payload.m))) {
+            || !isLiveSyncMetadata(payload.live, liveRevisionReconciliation.getLiveRevisionLengths(payload.m))) {
             throw new Error("The connected device sent invalid live-sync revisions.");
         }
         const sequence = payload.live.sequence;
@@ -1276,7 +1220,10 @@ function validateDeferredSnapshot(raw: string, envelope: DeferredLiveSyncEnvelop
         || !payload.d
         || payload.d.id !== envelope.senderDeviceId
         || payload.d.role !== "device"
-        || !isLiveSyncMetadata(payload.live, getLiveRevisionLengths("confidential"))
+        || !isLiveSyncMetadata(
+            payload.live,
+            liveRevisionReconciliation.getLiveRevisionLengths("confidential"),
+        )
         || payload.live.sequence !== envelope.sequence) {
         throw new Error("The encrypted update metadata does not match its snapshot.");
     }
@@ -1394,15 +1341,15 @@ async function applyLiveSnapshot(
         throw new Error("This live sync snapshot is not valid for the selected event.");
     }
     const sourceDevice = payload.d;
-    const incomingRevisions = getSnapshotRevisions(payload);
+    const incomingRevisions = liveRevisionReconciliation.getSnapshotRevisions(payload);
     liveRevisionStore.synchronize();
     if (payload.h !== await core.getDatasetHash()) {
         throw new Error("The live sync data.csv fingerprint does not match this device.");
     }
     if (!isCurrent()) return;
     core.mergeEventNotes(payload.n, "live-sync", sourceDevice);
-    applyRevisionAwareRemovedStudents(payload.r, incomingRevisions.removedStudents, sourceDevice);
-    applyRevisionAwareInspectionStatuses(
+    liveRevisionReconciliation.applyRemovedStudents(payload.r, incomingRevisions.removedStudents, sourceDevice);
+    liveRevisionReconciliation.applyInspectionStatuses(
         payload.i,
         incomingRevisions.inspection,
         initialGuest,
@@ -1506,9 +1453,9 @@ async function applySyncPayload(
     if (payload.m === "permissive") {
         const source = live ? "live-sync" : "qr-sync";
         if (live) {
-            const incomingRevisions = getSnapshotRevisions(payload);
+            const incomingRevisions = liveRevisionReconciliation.getSnapshotRevisions(payload);
             liveRevisionStore.synchronize();
-            applyRevisionAwareInspectionStatuses(
+            liveRevisionReconciliation.applyInspectionStatuses(
                 payload.i,
                 incomingRevisions.inspection,
                 liveInitial,
