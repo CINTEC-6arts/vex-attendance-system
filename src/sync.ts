@@ -4,6 +4,11 @@ import * as app from "#src/app";
 import { BrowserSyncCamera } from "#src/sync/browserCamera";
 import { bindSyncUi } from "#src/sync/uiBindings";
 import { createLocalWebRtcSignal } from "#src/sync/webrtcNegotiation";
+import {
+    bindIncomingWebRtcDataChannel,
+    bindWebRtcDataChannelEvent,
+    bindWebRtcPeerState,
+} from "#src/sync/webrtcTransport";
 import { BrowserLiveSessionStore, LiveSyncRole, type PersistedHostPeer } from "#src/sync/liveSessionStore";
 import { BrowserLiveRevisionStore } from "#src/sync/liveRevisionStore";
 import { unpackInspectionStatuses } from "#lib/inspectionSync";
@@ -863,38 +868,36 @@ function stopLiveKeepAlive(): void {
     }
 }
 
-function getLivePeerRole(peer: RTCPeerConnection): void {
-    peer.addEventListener("connectionstatechange", () => {
-        if (peer.connectionState === "connected") {
-            const message = liveRole === LiveSyncRole.HOST ? "Live host connected" : "Connected to live host";
-            setLiveSyncStatus(message, true);
-            if (liveRole === LiveSyncRole.HOST) {
-                broadcastLiveDeviceCount(true);
-            } else {
-                const count = liveClientDeviceCount || 1;
-                setLiveSyncIndicator(true, `${count} device${count === 1 ? "" : "s"} connected`, count);
-            }
-            showLiveSyncNotice(message);
-            startLiveKeepAlive();
-        } else if (peer.connectionState === "disconnected"
-            || peer.connectionState === "failed"
-            || peer.connectionState === "closed") {
-            if (liveRole === LiveSyncRole.HOST) {
-                broadcastLiveDeviceCount(true);
-                if (!getOpenHostChannelCount()) stopLiveKeepAlive();
-            } else {
-                setLiveSyncStatus("Live sync disconnected");
-                setLiveSyncIndicator(false, "Live sync inactive");
-                stopLiveKeepAlive();
-            }
-            if (liveRole === LiveSyncRole.CLIENT
-                && (peer.connectionState === "failed" || peer.connectionState === "closed")) {
-                const channel = getCurrentClientChannel();
-                if (channel && !intentionallyClosedLiveChannels.has(channel)
-                    && channel.readyState !== "closed") channel.close();
-            }
+function handleLivePeerConnectionState(peer: RTCPeerConnection): void {
+    if (peer.connectionState === "connected") {
+        const message = liveRole === LiveSyncRole.HOST ? "Live host connected" : "Connected to live host";
+        setLiveSyncStatus(message, true);
+        if (liveRole === LiveSyncRole.HOST) {
+            broadcastLiveDeviceCount(true);
+        } else {
+            const count = liveClientDeviceCount || 1;
+            setLiveSyncIndicator(true, `${count} device${count === 1 ? "" : "s"} connected`, count);
         }
-    });
+        showLiveSyncNotice(message);
+        startLiveKeepAlive();
+    } else if (peer.connectionState === "disconnected"
+        || peer.connectionState === "failed"
+        || peer.connectionState === "closed") {
+        if (liveRole === LiveSyncRole.HOST) {
+            broadcastLiveDeviceCount(true);
+            if (!getOpenHostChannelCount()) stopLiveKeepAlive();
+        } else {
+            setLiveSyncStatus("Live sync disconnected");
+            setLiveSyncIndicator(false, "Live sync inactive");
+            stopLiveKeepAlive();
+        }
+        if (liveRole === LiveSyncRole.CLIENT
+            && (peer.connectionState === "failed" || peer.connectionState === "closed")) {
+            const channel = getCurrentClientChannel();
+            if (channel && !intentionallyClosedLiveChannels.has(channel)
+                && channel.readyState !== "closed") channel.close();
+        }
+    }
 }
 
 async function createPeerSnapshot(
@@ -1546,7 +1549,7 @@ function reconcileDeferredLiveSync(eventId: string): Promise<void> {
 function configureHostChannel(session: string, channel: RTCDataChannel): void {
     let channelWasConnected = false;
     hostChannels.set(session, channel);
-    channel.addEventListener("open", () => {
+    bindWebRtcDataChannelEvent(channel, "open", () => {
         channelWasConnected = true;
         hostSendSequences.set(session, 0);
         hostReceiveSequences.set(session, 0);
@@ -1571,7 +1574,7 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
             core.showErrorPopup(liveError instanceof Error ? liveError.message : String(liveError));
         });
     });
-    channel.addEventListener("close", () => {
+    bindWebRtcDataChannelEvent(channel, "close", () => {
         const deviceId = hostPeerDeviceIds.get(session);
         const deviceName = deviceId ? persistedHostPeers.get(deviceId)?.deviceName : undefined;
         hostChannels.delete(session);
@@ -1601,8 +1604,7 @@ function configureHostChannel(session: string, channel: RTCDataChannel): void {
             );
         }
     });
-    channel.addEventListener("message", (event) => {
-        const message = String(event.data);
+    bindWebRtcDataChannelEvent(channel, "message", (message) => {
         if (message.startsWith(liveAuthChallengePrefix) || message.startsWith(liveAuthResponsePrefix)) {
             void handleHostAuthMessage(session, channel, message).catch((authError) => {
                 core.showErrorPopup(authError instanceof Error ? authError.message : String(authError));
@@ -1766,13 +1768,13 @@ async function createLiveHostOffer(): Promise<void> {
     );
     core.regenerateLiveQrButton.title = livePairingMethod === "qr" ? "Generate new QR code" : "Generate a new offer";
     const peer = new RTCPeerConnection();
-    getLivePeerRole(peer);
+    bindWebRtcPeerState(peer, handleLivePeerConnectionState);
     const session = crypto.randomUUID();
     pendingHostOfferSession = session;
     const channel = peer.createDataChannel("attendance");
     configureHostChannel(session, channel);
     hostPeers.set(session, peer);
-    peer.addEventListener("connectionstatechange", () => {
+    bindWebRtcPeerState(peer, () => {
         if (peer.connectionState === "failed" || peer.connectionState === "closed") {
             hostPeers.delete(session);
             hostPeerSyncStates.delete(session);
@@ -1845,13 +1847,12 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
     previousPeer?.close();
     const peer = new RTCPeerConnection();
     clientPeer = peer;
-    getLivePeerRole(peer);
-    peer.addEventListener("datachannel", (event) => {
-        const channel = event.channel;
+    bindWebRtcPeerState(peer, handleLivePeerConnectionState);
+    bindIncomingWebRtcDataChannel(peer, (channel) => {
         let channelWasConnected = false;
         clientDeviceNameSent = false;
         clientChannel = channel;
-        channel.addEventListener("open", () => {
+        bindWebRtcDataChannelEvent(channel, "open", () => {
             if (clientChannel !== channel) return;
             channelWasConnected = true;
             setLiveSyncStatus("Connected to live host", true);
@@ -1864,7 +1865,7 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
                 core.showErrorPopup(syncError instanceof Error ? syncError.message : String(syncError));
             });
         });
-        channel.addEventListener("close", () => {
+        bindWebRtcDataChannelEvent(channel, "close", () => {
             if (clientChannel !== channel) return;
             const disconnectedHostId = clientHostSyncState?.deviceId || liveClientHostDeviceId;
             const disconnectedHostName = liveClientHostDeviceName;
@@ -1891,9 +1892,8 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
                 );
             }
         });
-        channel.addEventListener("message", (messageEvent) => {
+        bindWebRtcDataChannelEvent(channel, "message", (message) => {
             if (clientChannel !== channel) return;
-            const message = String(messageEvent.data);
             if (message.startsWith(liveAuthChallengePrefix) || message.startsWith(liveAuthResponsePrefix)) {
                 void handleClientAuthMessage(channel, message).catch((authError) => {
                     core.showErrorPopup(authError instanceof Error ? authError.message : String(authError));
