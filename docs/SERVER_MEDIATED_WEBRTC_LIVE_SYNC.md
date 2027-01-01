@@ -1,10 +1,11 @@
-# Proposed server-backed live-sync protocol
+# Server-mediated WebRTC live sync
 
 **Status: design proposal; not implemented.**
 
-This document describes the proposed replacement for manually transferring
-WebRTC offers and answers. The current browser-only QR and WebRTC flows remain
-unchanged until the new protocol is implemented and tested.
+This document describes the proposed replacement for the current
+[QR-mediated WebRTC live sync](./QR_MEDIATED_WEBRTC_LIVE_SYNC.md), which
+transfers offers and answers using QR codes or copy-and-paste. The existing
+flow remains unchanged until this protocol is implemented and tested.
 
 ## Goals and constraints
 
@@ -23,13 +24,13 @@ unchanged until the new protocol is implemented and tested.
 
 ## Roles and components
 
-| Component            | Responsibility                                                                                                                                                         |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Local server         | Runs on the host machine, starts the Quick Tunnel, publishes a discovery commit, registers the host's invite secret, and relays signalling messages. |
+| Component            | Responsibility                                                                                                                                                                                            |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Local server         | Runs on the host machine, starts the Quick Tunnel, publishes a discovery commit, registers the host's invite secret, and relays signalling messages.                                                      |
 | Host browser         | Claims the host role through a local endpoint, receives the discovery commit SHA, generates and registers the invite secret, and keeps a host-control connection open to receive guest signalling events. |
-| Discovery repository | Stores public session metadata, including the tunnel URL. It does not store the pairing code or invite secret.                                                         |
-| Guest browser        | Resolves the typed code to a discovery record, connects to its tunnel URL, authenticates to the signalling server, and exchanges WebRTC signalling with the host.      |
-| WebRTC DataChannel   | Carries the existing live-sync protocol after the peer connection is established. The tunnel does not carry this data.                                                 |
+| Discovery repository | Stores public session metadata, including the tunnel URL. It does not store the pairing code or invite secret.                                                                                            |
+| Guest browser        | Resolves the typed code to a discovery record, connects to its tunnel URL, authenticates to the signalling server, and exchanges WebRTC signalling with the host.                                         |
+| WebRTC DataChannel   | Carries the existing live-sync protocol after the peer connection is established. The tunnel does not carry this data.                                                                                    |
 
 The tunnel URL is an address, not a credential. A guest who knows the URL but
 does not have a valid invite secret must not be allowed to exchange signalling

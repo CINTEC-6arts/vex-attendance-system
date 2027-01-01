@@ -1,14 +1,17 @@
-# Browser-only WebRTC live sync
+# QR-mediated WebRTC live sync
 
 WebRTC pairing is independent of the selected event and access level. A host
 and guests can establish a direct connection first; event data is exchanged
 only after both devices select compatible data. The existing QR Snapshot Sync
-format remains unchanged.
+format remains unchanged. This document describes the current QR/manual-
+signalling implementation; the proposed replacement is documented in
+[Server-mediated WebRTC live sync](./SERVER_MEDIATED_WEBRTC_LIVE_SYNC.md).
 
 ## Pairing
 
 1. Open **Sync methods**, then choose **WebRTC Live Sync** on each device.
-   This is available before an event is selected or unlocked.
+   This existing UI option is the QR-mediated flow described here and is
+   available before an event is selected or unlocked.
 2. Connect devices to the same local network or hotspot.
 3. Choose **QR** or **Copy and paste** on both devices. Both methods transfer
    the same WebRTC offer and answer.
@@ -42,14 +45,14 @@ and network candidates needed to establish the connection.
 
 The decoded binary layout is:
 
-| Field | Size | Description |
-| --- | ---: | --- |
-| Header | 1 byte | Bit 0 is `0` for offer and `1` for answer. Bits 1-6 encode the IPv4 UDP host-candidate count minus one (1-64). Bit 7 indicates fallback candidates follow. |
-| DTLS fingerprint | 32 bytes | Raw SHA-256 certificate fingerprint. |
-| ICE username fragment | 1-byte length + bytes | ASCII `ice-ufrag`. |
-| ICE password | 1-byte length + bytes | ASCII `ice-pwd`. |
-| IPv4 candidates | 6 bytes each | Four IPv4 address bytes followed by a big-endian UDP port. |
-| Fallback candidates | Optional | Count byte, then each full candidate line as a big-endian 16-bit length and ASCII bytes. |
+| Field                 |                  Size | Description                                                                                                                                                |
+| --------------------- | --------------------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Header                |                1 byte | Bit 0 is `0` for offer and `1` for answer. Bits 1-6 encode the IPv4 UDP host-candidate count minus one (1-64). Bit 7 indicates fallback candidates follow. |
+| DTLS fingerprint      |              32 bytes | Raw SHA-256 certificate fingerprint.                                                                                                                       |
+| ICE username fragment | 1-byte length + bytes | ASCII `ice-ufrag`.                                                                                                                                         |
+| ICE password          | 1-byte length + bytes | ASCII `ice-pwd`.                                                                                                                                           |
+| IPv4 candidates       |          6 bytes each | Four IPv4 address bytes followed by a big-endian UDP port.                                                                                                 |
+| Fallback candidates   |              Optional | Count byte, then each full candidate line as a big-endian 16-bit length and ASCII bytes.                                                                   |
 
 Fallback records preserve candidates not represented by the IPv4 UDP host
 records, including Chromium mDNS/IPv6 candidates and TCP candidates. When no
