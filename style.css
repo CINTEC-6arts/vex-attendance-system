@@ -1875,21 +1875,6 @@ select:focus {
     display: none;
 }
 
-.server-sync-footer {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-}
-
-.server-sync-disconnect {
-    align-self: flex-end;
-    width: auto;
-    min-width: 0;
-    min-height: 38px;
-    padding: 0 12px;
-}
-
 .action-button.danger.server-sync-disconnect {
     border: 1px solid var(--danger-border-soft);
     background: color-mix(in srgb, var(--danger) 17%, var(--surface-panel));
@@ -1901,6 +1886,10 @@ select:focus {
     background: color-mix(in srgb, var(--danger) 30%, var(--surface-panel));
     outline: 2px solid var(--danger-light);
     outline-offset: 2px;
+}
+
+.server-sync-disconnect[hidden] {
+    display: none;
 }
 
 .server-sync-footnote {
@@ -1916,10 +1905,6 @@ select:focus {
 }
 
 .server-sync-actions [hidden] {
-    display: none;
-}
-
-.server-sync-footer [hidden] {
     display: none;
 }
 
@@ -2499,6 +2484,27 @@ select:focus {
     padding-right: 0;
 }
 
+.server-sync-header > div {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.server-sync-header .server-sync-disconnect {
+    position: static;
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    gap: 8px;
+    width: auto;
+    min-width: 0;
+    height: 44px;
+    min-height: 44px;
+    padding: 0 12px;
+    white-space: nowrap;
+}
+
 @media (max-width: 874px) {
     .sync-method-options {
         grid-template-columns: 1fr;
@@ -2564,6 +2570,10 @@ select:focus {
 
     .sync-dialog-content {
         padding: 20px;
+    }
+
+    .server-sync-header {
+        gap: 10px;
     }
 
     .sync-status-tally {
@@ -3472,6 +3482,12 @@ mark {
     border-radius: 10px;
     background: var(--danger-dialog);
     color: var(--danger-ink);
+}
+
+@media (max-width: 400px) {
+    .server-sync-header .sync-header-icon {
+        display: none;
+    }
 }
 
 @media (hover: none),

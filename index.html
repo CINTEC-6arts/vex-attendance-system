@@ -264,12 +264,16 @@
                 <button id="close-server-sync" class="clear-filters icon-action sync-close" type="button" aria-label="Close server-mediated sync" title="Close server-mediated sync">
                     <span class="material-symbols-outlined" aria-hidden="true">close</span>
                 </button>
-                <header class="sync-header">
+                <header class="sync-header server-sync-header">
                     <span class="material-symbols-outlined sync-header-icon" aria-hidden="true">cloud_sync</span>
                     <div>
                         <h2>Server-mediated WebRTC Live Sync</h2>
                         <p id="server-sync-status" class="status" aria-live="polite">Invite someone with a code, or enter theirs to join.</p>
                     </div>
+                    <button id="server-sync-disconnect" class="action-button danger server-sync-disconnect" type="button" aria-label="Disconnect live sync" title="Disconnect live sync" hidden>
+                        <span class="material-symbols-outlined" aria-hidden="true">link_off</span>
+                        <span>Disconnect</span>
+                    </button>
                 </header>
                 <div class="server-sync-actions">
                     <section class="server-sync-option-card server-sync-invite-card">
@@ -342,13 +346,7 @@
                         </fieldset>
                     </form>
                 </div>
-                <div class="server-sync-footer">
-                    <p class="status server-sync-footnote">Codes expire after 30 minutes. The server relays only WebRTC signalling; sync data travels over the WebRTC data channel.</p>
-                    <button id="server-sync-disconnect" class="action-button danger server-sync-disconnect" type="button" title="Disconnect live sync" hidden>
-                        <span class="material-symbols-outlined" aria-hidden="true">link_off</span>
-                        Disconnect
-                    </button>
-                </div>
+                <p class="status server-sync-footnote">Codes expire after 30 minutes. The server relays only WebRTC signalling; sync data travels over the WebRTC data channel.</p>
             </div>
         </dialog>
         <dialog id="live-sync-dialog" class="sync-dialog">
