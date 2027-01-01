@@ -1,0 +1,142 @@
+import { expect, test } from "bun:test";
+import { createDiscoveryCommitMessage } from "#lib/serverMediatedProtocol";
+import { createServerMediatedPairing } from "#src/sync/live/serverMediatedPairing";
+
+const discoverySha = "ab1234567890abcdef1234567890abcdef123456";
+
+class FakeWebSocket extends EventTarget {
+    readyState: number = WebSocket.OPEN;
+    readonly sent: Record<string, unknown>[] = [];
+
+    send(raw: string): void {
+        const message = JSON.parse(raw) as Record<string, unknown>;
+        this.sent.push(message);
+        queueMicrotask(() => {
+            if (message.type === "host-auth") {
+                this.emit({
+                    v: 1,
+                    type: "host-ready",
+                    discoverySha,
+                    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+                });
+            } else if (message.type === "register-invite") {
+                this.emit({
+                    v: 1,
+                    type: "invite-registered",
+                    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+                });
+            } else if (message.type === "guest-auth") {
+                this.emit({ v: 1, type: "authenticated", guestId: crypto.randomUUID() });
+            }
+        });
+    }
+
+    close(): void {
+        if (this.readyState === WebSocket.CLOSED) return;
+        this.readyState = WebSocket.CLOSED;
+        queueMicrotask(() => this.dispatchEvent(new Event("close")));
+    }
+
+    emit(message: Record<string, unknown>): void {
+        this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(message) }));
+    }
+}
+
+function createFetcher(): typeof fetch {
+    return Object.assign(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/host/claim")) {
+            return Response.json({
+                ticket: "a".repeat(43),
+                discoverySha,
+            });
+        }
+        const now = new Date();
+        return Response.json([{
+            sha: discoverySha,
+            commit: {
+                message: createDiscoveryCommitMessage(
+                    "https://sample.trycloudflare.com",
+                    now,
+                    new Date(now.getTime() + 30 * 60_000),
+                ),
+            },
+        }]);
+    }, { preconnect: fetch.preconnect });
+}
+
+function tick(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+test("host and guest pairing relay offers and answers over their signalling sockets", async () => {
+    const sockets: FakeWebSocket[] = [];
+    let pendingHostOffer: { sessionId: string; signal: string } | null = null;
+    let pairing: ReturnType<typeof createServerMediatedPairing>;
+    let acceptedAnswer = "";
+    let receivedOffer = "";
+    const createPairing = (): ReturnType<typeof createServerMediatedPairing> => createServerMediatedPairing({
+        getPendingHostOffer: () => pendingHostOffer,
+        createHostOffer: async () => {
+            pendingHostOffer = { sessionId: crypto.randomUUID(), signal: "encoded-offer" };
+            pairing.offerReady("encoded-offer");
+        },
+        acceptHostAnswer: async (signal) => { acceptedAnswer = signal; },
+        joinHostOffer: async (signal) => {
+            receivedOffer = signal;
+            pairing.sendGuestAnswer("encoded-answer");
+        },
+        cancelHostOffer: () => {},
+        setPairingCode: () => {},
+        setStatus: () => {},
+        showError: (message) => { throw new Error(message); },
+        fetcher: createFetcher(),
+        createWebSocket: () => {
+            const socket = new FakeWebSocket();
+            sockets.push(socket);
+            return socket as unknown as WebSocket;
+        },
+    });
+
+    const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    Object.defineProperty(globalThis, "window", {
+        configurable: true,
+        value: {
+            location: {
+                protocol: "http:",
+                hostname: "127.0.0.1",
+                href: "http://127.0.0.1:3000/",
+            },
+        },
+    });
+    try {
+        pairing = createPairing();
+        const code = await pairing.startHost();
+        const hostSocket = sockets[0];
+        if (!hostSocket) throw new Error("Host signalling socket was not created.");
+        const guestId = crypto.randomUUID();
+        hostSocket.emit({ v: 1, type: "guest-joined", guestId });
+        await tick();
+        hostSocket.emit({ v: 1, type: "answer", guestId, signal: "encoded-answer" });
+        await tick();
+
+        expect(code).toMatch(/^[A-F0-9]{2}[A-Z0-9]{6}$/);
+        expect(hostSocket.sent.some((message) => message.type === "offer" && message.signal === "encoded-offer")).toBe(true);
+        expect(acceptedAnswer).toBe("encoded-answer");
+        pairing.stop();
+
+        pairing = createPairing();
+        await pairing.join(code);
+        const guestSocket = sockets[1];
+        if (!guestSocket) throw new Error("Guest signalling socket was not created.");
+        guestSocket.emit({ v: 1, type: "offer", signal: "encoded-offer" });
+        await tick();
+
+        expect(receivedOffer).toBe("encoded-offer");
+        expect(guestSocket.sent.some((message) => message.type === "answer" && message.signal === "encoded-answer")).toBe(true);
+        pairing.stop();
+    } finally {
+        if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+        else Reflect.deleteProperty(globalThis, "window");
+    }
+});

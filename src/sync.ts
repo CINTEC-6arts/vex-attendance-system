@@ -39,6 +39,7 @@ import { createLiveSyncPresentation } from "#src/sync/ui/livePresentation";
 import { createLiveQrScanner } from "#src/sync/ui/liveQrScanner";
 import { createLiveSyncDialog } from "#src/sync/ui/liveSyncDialog";
 import { createPeerSnapshotFactory } from "#src/sync/live/shared/peerSnapshot";
+import { createServerMediatedPairing } from "#src/sync/live/serverMediatedPairing";
 import { createSnapshotMetadataAppender } from "#src/sync/live/shared/snapshotMetadata";
 import { createLiveSnapshotReceiver } from "#src/sync/live/shared/snapshotReceiver";
 import {
@@ -72,6 +73,7 @@ import {
 } from "#src/sync/snapshot/payloadData";
 import { createPermissiveLiveSnapshot } from "#lib/liveSyncPayload";
 import {
+    decodeLiveSignalPayload,
     type LiveSignalDescription,
 } from "#lib/liveSignal";
 import {
@@ -206,6 +208,7 @@ const liveSnapshotApplier = createLiveSnapshotApplier({
     showSyncToast,
 });
 let liveScanRunner: (() => void) | null = null;
+let serverMediatedPairing: ReturnType<typeof createServerMediatedPairing> | null = null;
 type LivePairingMethod = "qr" | "manual";
 const persistedHostPeers = liveSessionStore.peers;
 let liveRole: LiveSyncRole | null = liveSessionStore.session?.role || null;
@@ -637,7 +640,10 @@ const hostChannelDependencies: HostLiveSyncChannelDependencies = {
     startKeepAlive: startLiveKeepAlive,
     stopKeepAlive: stopLiveKeepAlive,
     broadcastSnapshot: broadcastLiveSnapshot,
-    createOffer: createLiveHostOffer,
+    createOffer: (session) => serverMediatedPairing?.isHostActive()
+        ? serverMediatedPairing.onHostChannelOpened(session)
+        : createLiveHostOffer(),
+    channelClosed: (session) => serverMediatedPairing?.onHostChannelClosed(session),
     clearKeepAliveState: clearHostKeepAliveState,
     renderPeers: renderLiveHostPeers,
     isIntentionallyClosed: liveChannelCloser.isIntentionallyClosed,
@@ -738,6 +744,58 @@ const clientOrchestrationDependencies: ClientLiveSyncOrchestrationDependencies =
         core.liveSyncMessage.textContent = "The offer could not be applied. Scan or paste a fresh host offer.";
     },
 };
+const serverHostOrchestrationDependencies: HostLiveSyncOrchestrationDependencies = {
+    ...hostOrchestrationDependencies,
+    createPeer: () => new RTCPeerConnection({
+        iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+    }),
+    getPairingMethod: () => "manual",
+    showOfferReady: () => {
+        core.serverSyncStatus.textContent = "Waiting for a guest to join...";
+    },
+    setStatus: (message, connected) => {
+        setLiveSyncStatus(message, connected);
+        core.serverSyncStatus.textContent = message;
+    },
+    applyPairingMethod: async () => {
+        if (!serverMediatedPairing) throw new Error("Server-mediated sync has not been initialised.");
+        serverMediatedPairing.offerReady(core.liveHostOfferText.value);
+    },
+};
+const serverClientOrchestrationDependencies: ClientLiveSyncOrchestrationDependencies = {
+    ...clientOrchestrationDependencies,
+    createPeer: () => new RTCPeerConnection({
+        iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+    }),
+    getPairingMethod: () => "manual",
+    setAnswerReadyMessage: () => {
+        core.serverSyncStatus.textContent = "Sending the WebRTC answer to the host...";
+    },
+    applyPairingMethod: async () => {
+        if (!serverMediatedPairing) throw new Error("Server-mediated sync has not been initialised.");
+        serverMediatedPairing.sendGuestAnswer(core.liveClientAnswerText.value);
+    },
+};
+serverMediatedPairing = createServerMediatedPairing({
+    getPendingHostOffer: () => {
+        const sessionId = hostState.pendingOfferSession;
+        const signal = core.liveHostOfferText.value;
+        return sessionId && signal ? { sessionId, signal } : null;
+    },
+    createHostOffer: () => createHostLiveSyncOffer(serverHostOrchestrationDependencies),
+    acceptHostAnswer: async (signal) => {
+        await acceptHostLiveSyncAnswer(decodeLiveSignalPayload(signal));
+    },
+    joinHostOffer: async (signal) => {
+        await joinLiveSyncHostOffer(decodeLiveSignalPayload(signal), serverClientOrchestrationDependencies);
+    },
+    cancelHostOffer: cancelServerHostOffer,
+    setPairingCode: setServerPairingCode,
+    setStatus: (message) => {
+        core.serverSyncStatus.textContent = message;
+    },
+    showError: (message) => core.showErrorPopup(message),
+});
 
 function requireConfidentialAccess(): void {
     if (core.state.accessLevel !== "confidential") {
@@ -788,11 +846,13 @@ function closeLiveSyncDialog(): void {
 }
 
 function disconnectLiveSync(): void {
+    serverMediatedPairing?.stop();
     liveSessionLifecycle.disconnect();
 }
 
 function resetDisconnectedLiveSyncUi(): void {
     livePresentation.resetDisconnectedUi();
+    resetServerSyncUi();
 }
 
 function backToSyncMethods(fromSnapshot: boolean): void {
@@ -986,6 +1046,100 @@ async function openLiveSync(): Promise<void> {
     await liveSyncDialog.open();
 }
 
+function resetServerSyncUi(): void {
+    core.serverSyncHostButton.hidden = false;
+    core.serverSyncHostButton.disabled = false;
+    core.serverSyncGuestForm.hidden = false;
+    core.serverSyncCodeInput.disabled = false;
+    core.serverSyncCodeInput.value = "";
+    core.serverSyncPairingCode.value = "";
+    core.serverSyncCodeWrap.hidden = true;
+    core.serverSyncDisconnectButton.hidden = true;
+    core.serverSyncStatus.textContent = "Choose whether this device is hosting or joining.";
+}
+
+function setServerPairingCode(code: string): void {
+    core.serverSyncPairingCode.value = code;
+    core.serverSyncCodeWrap.hidden = !code;
+    core.serverSyncHostButton.hidden = Boolean(code);
+    core.serverSyncGuestForm.hidden = Boolean(code);
+    core.serverSyncDisconnectButton.hidden = !code;
+}
+
+function cancelServerHostOffer(sessionId: string): void {
+    if (hostState.pendingOfferSession === sessionId) hostState.pendingOfferSession = null;
+    const channel = hostState.channels.get(sessionId);
+    const peer = hostState.peers.get(sessionId);
+    if (channel) liveChannelCloser.close(channel);
+    peer?.close();
+    hostState.channels.delete(sessionId);
+    hostState.peers.delete(sessionId);
+    hostState.peerSyncStates.delete(sessionId);
+    hostState.peerStateAnnouncements.delete(sessionId);
+    hostState.peerNamesAnnounced.delete(sessionId);
+    hostState.peerDeviceIds.delete(sessionId);
+    hostState.peerForcedPermissive.delete(sessionId);
+    hostState.forcedPermissiveAcknowledged.delete(sessionId);
+    hostState.peerAuthenticatedEvents.delete(sessionId);
+    hostState.authChallenges.delete(sessionId);
+    hostState.initialSnapshotPending.delete(sessionId);
+    hostState.sendSequences.delete(sessionId);
+    hostState.receiveSequences.delete(sessionId);
+    hostState.acknowledgedSequences.delete(sessionId);
+    clearHostKeepAliveState(sessionId);
+}
+
+async function openServerSync(): Promise<void> {
+    core.syncMethodDialog.close();
+    core.serverSyncDialog.showModal();
+}
+
+async function startServerSyncHost(): Promise<void> {
+    if (!serverMediatedPairing) throw new Error("Server-mediated sync has not been initialised.");
+    core.serverSyncHostButton.disabled = true;
+    core.serverSyncGuestForm.hidden = true;
+    try {
+        await serverMediatedPairing.startHost();
+    } catch (error) {
+        resetServerSyncUi();
+        throw error;
+    } finally {
+        core.serverSyncHostButton.disabled = false;
+    }
+}
+
+async function joinServerSyncGuest(code: string): Promise<void> {
+    if (!serverMediatedPairing) throw new Error("Server-mediated sync has not been initialised.");
+    core.serverSyncHostButton.hidden = true;
+    core.serverSyncHostButton.disabled = true;
+    core.serverSyncGuestForm.hidden = true;
+    core.serverSyncCodeInput.disabled = true;
+    core.serverSyncDisconnectButton.hidden = false;
+    try {
+        await serverMediatedPairing.join(code);
+        core.serverSyncStatus.textContent = "Authenticated. Waiting for the host's WebRTC offer...";
+    } catch (error) {
+        resetServerSyncUi();
+        throw error;
+    }
+}
+
+async function copyServerPairingCode(): Promise<void> {
+    const code = core.serverSyncPairingCode.value;
+    if (!code) throw new Error("There is no server-mediated pairing code to copy.");
+    if (!navigator.clipboard?.writeText) {
+        core.serverSyncPairingCode.select();
+        throw new Error("Clipboard access is unavailable. Select and copy the pairing code manually.");
+    }
+    try {
+        await navigator.clipboard.writeText(code);
+        core.serverSyncStatus.textContent = "Pairing code copied.";
+    } catch {
+        core.serverSyncPairingCode.select();
+        throw new Error("Could not copy the pairing code. Select and copy it manually.");
+    }
+}
+
 bindSyncUi({
     host: liveSyncActions.host,
     join: liveSyncActions.join,
@@ -1005,6 +1159,11 @@ bindSyncUi({
     openSyncMethods: () => core.syncMethodDialog.showModal(),
     chooseSnapshotSync: openQrSnapshotSync,
     chooseLiveSync: openLiveSync,
+    chooseServerSync: openServerSync,
+    startServerHost: startServerSyncHost,
+    joinServerGuest: joinServerSyncGuest,
+    copyServerPairingCode,
+    disconnectServerSync: disconnectLiveSync,
     cameraChanged: (live, deviceId) => live
         ? startSyncCamera(deviceId, core.liveSyncVideo, core.liveCameraSelect, core.liveCameraSelectWrap, true)
         : startSyncCamera(deviceId),

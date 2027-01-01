@@ -1625,6 +1625,68 @@ select:focus {
     background: var(--surface-panel);
 }
 
+.server-sync-guest-form {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--line-muted);
+    border-radius: 12px;
+    background: var(--surface-panel);
+}
+
+.server-sync-guest-form label {
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.server-sync-guest-form input,
+#server-sync-pairing-code {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 12px;
+    border: 1px solid var(--line-bright);
+    border-radius: 8px;
+    outline: none;
+    background: var(--surface-input);
+    color: var(--ink);
+    font: 14px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.server-sync-guest-form input:focus,
+#server-sync-pairing-code:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.server-sync-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin: 0 0 12px;
+}
+
+.server-sync-actions > .action-button,
+.server-sync-guest-form > .action-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 44px;
+    gap: 7px;
+}
+
+.server-sync-actions [hidden] {
+    display: none;
+}
+
+#server-sync-code-wrap,
+#server-sync-disconnect {
+    grid-column: 1 / -1;
+}
+
 .live-manual-output label,
 .live-manual-form label {
     color: var(--ink);
@@ -2200,6 +2262,15 @@ select:focus {
 @media (max-width: 874px) {
     .sync-method-options {
         grid-template-columns: 1fr;
+    }
+
+    .server-sync-actions {
+        grid-template-columns: 1fr;
+    }
+
+    #server-sync-code-wrap,
+    #server-sync-disconnect {
+        grid-column: auto;
     }
 
     .live-sync {

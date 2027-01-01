@@ -17,6 +17,11 @@ export interface SyncUiActions {
     openSyncMethods(): void;
     chooseSnapshotSync(): void | Promise<void>;
     chooseLiveSync(): void | Promise<void>;
+    chooseServerSync(): void | Promise<void>;
+    startServerHost(): void | Promise<void>;
+    joinServerGuest(code: string): void | Promise<void>;
+    copyServerPairingCode(): void | Promise<void>;
+    disconnectServerSync(): void;
     cameraChanged(live: boolean, deviceId: string): void | Promise<void>;
     closeSync(): void;
     backToMethods(fromSnapshot: boolean): void;
@@ -80,6 +85,14 @@ export function bindSyncUi(actions: SyncUiActions): void {
     core.syncAttendanceButton.addEventListener("click", actions.openSyncMethods);
     core.chooseSnapshotSyncButton.addEventListener("click", () => run(actions.chooseSnapshotSync));
     core.chooseLiveSyncButton.addEventListener("click", () => run(actions.chooseLiveSync));
+    core.chooseServerSyncButton.addEventListener("click", () => run(actions.chooseServerSync));
+    core.serverSyncHostButton.addEventListener("click", () => run(actions.startServerHost));
+    core.serverSyncGuestForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        run(() => actions.joinServerGuest(core.serverSyncCodeInput.value));
+    });
+    core.copyServerSyncCodeButton.addEventListener("click", () => run(actions.copyServerPairingCode));
+    core.serverSyncDisconnectButton.addEventListener("click", actions.disconnectServerSync);
     core.cameraSelect.addEventListener("change", () => run(() => actions.cameraChanged(false, core.cameraSelect.value)));
     core.liveCameraSelect.addEventListener("change", () => run(() => actions.cameraChanged(true, core.liveCameraSelect.value)));
     core.closeSyncButton.addEventListener("click", actions.closeSync);
@@ -90,6 +103,12 @@ export function bindSyncUi(actions: SyncUiActions): void {
     core.closeLiveSyncButton.addEventListener("click", actions.closeLiveSync);
     core.liveSyncDialog.addEventListener("cancel", actions.closeLiveSync);
     core.backLiveSyncButton.addEventListener("click", () => actions.backToMethods(false));
+    core.closeServerSyncButton.addEventListener("click", () => core.serverSyncDialog.close());
+    core.serverSyncDialog.addEventListener("cancel", () => core.serverSyncDialog.close());
+    core.backServerSyncButton.addEventListener("click", () => {
+        core.serverSyncDialog.close();
+        actions.openSyncMethods();
+    });
     core.closeLiveSyncSuccessButton.addEventListener("click", () => core.liveSyncSuccessDialog.close());
     core.liveSyncSuccessDialog.addEventListener("cancel", () => core.liveSyncSuccessDialog.close());
     core.liveConflictPendingDialog.addEventListener("cancel", (event) => event.preventDefault());

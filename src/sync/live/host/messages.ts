@@ -44,7 +44,8 @@ export type HostLiveSyncChannelDependencies = {
     startKeepAlive(): void;
     stopKeepAlive(): void;
     broadcastSnapshot(): Promise<void>;
-    createOffer(): Promise<void>;
+    createOffer(session: string): Promise<void>;
+    channelClosed?(session: string): void;
     clearKeepAliveState(session: string): void;
     renderPeers(): void;
     isIntentionallyClosed(channel: RTCDataChannel): boolean;
@@ -81,7 +82,7 @@ export function bindHostLiveSyncChannel(
         state.initialSnapshotPending.add(session);
         dependencies.startKeepAlive();
         void dependencies.broadcastSnapshot().catch(dependencies.showError);
-        void dependencies.createOffer().catch(dependencies.showError);
+        void dependencies.createOffer(session).catch(dependencies.showError);
     });
     bindWebRtcDataChannelEvent(channel, "close", () => {
         const deviceId = state.peerDeviceIds.get(session);
@@ -104,6 +105,7 @@ export function bindHostLiveSyncChannel(
         dependencies.clearKeepAliveState(session);
         dependencies.broadcastDeviceCount(true);
         dependencies.renderPeers();
+        dependencies.channelClosed?.(session);
         if (!dependencies.getOpenChannelCount()) dependencies.stopKeepAlive();
         if (channelWasConnected && !dependencies.isIntentionallyClosed(channel)) {
             dependencies.showNotice(

@@ -227,7 +227,7 @@
                     <span class="material-symbols-outlined sync-header-icon" aria-hidden="true">sync</span>
                     <div>
                         <h2>Choose Sync Method</h2>
-                        <p class="status">QR snapshots need event access; WebRTC can connect before an event is selected.</p>
+                        <p class="status">QR snapshots need event access; live sync can connect before an event is selected.</p>
                     </div>
                 </header>
                 <div class="sync-method-options">
@@ -241,11 +241,63 @@
                     <button id="choose-live-sync" class="sync-method-card" type="button">
                         <span class="material-symbols-outlined" aria-hidden="true">lan</span>
                         <span>
-                            <strong>WebRTC Live Sync</strong>
-                            <small>Connect now; select the same event to sync updates</small>
+                            <strong>Hotspot-mediated WebRTC Live Sync</strong>
+                            <small>Pair by QR or copy and paste on the same local network</small>
+                        </span>
+                    </button>
+                    <button id="choose-server-sync" class="sync-method-card" type="button">
+                        <span class="material-symbols-outlined" aria-hidden="true">cloud_sync</span>
+                        <span>
+                            <strong>Server-mediated WebRTC Live Sync</strong>
+                            <small>Pair across networks with a short code; data still travels over WebRTC</small>
                         </span>
                     </button>
                 </div>
+            </div>
+        </dialog>
+        <dialog id="server-sync-dialog" class="sync-dialog">
+            <div class="sync-dialog-content">
+                <button id="back-server-sync" class="sync-back-button" type="button" aria-label="Back to sync methods" title="Back to sync methods">
+                    <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+                    <span>Sync Methods</span>
+                </button>
+                <button id="close-server-sync" class="clear-filters icon-action sync-close" type="button" aria-label="Close server-mediated sync" title="Close server-mediated sync">
+                    <span class="material-symbols-outlined" aria-hidden="true">close</span>
+                </button>
+                <header class="sync-header">
+                    <span class="material-symbols-outlined sync-header-icon" aria-hidden="true">cloud_sync</span>
+                    <div>
+                        <h2>Server-mediated WebRTC Live Sync</h2>
+                        <p id="server-sync-status" class="status" aria-live="polite">Choose whether this device is hosting or joining.</p>
+                    </div>
+                </header>
+                <div class="server-sync-actions">
+                    <button id="server-sync-host" class="action-button secondary" type="button">
+                        <span class="material-symbols-outlined" aria-hidden="true">lan</span>
+                        Host from this machine
+                    </button>
+                    <form id="server-sync-guest-form" class="server-sync-guest-form">
+                        <label for="server-sync-code">Pairing code</label>
+                        <input id="server-sync-code" type="text" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false" required />
+                        <button class="action-button secondary" type="submit">
+                            <span class="material-symbols-outlined" aria-hidden="true">lan</span>
+                            Join as guest
+                        </button>
+                    </form>
+                    <section id="server-sync-code-wrap" class="live-manual-output" hidden>
+                        <label for="server-sync-pairing-code">Share this pairing code with guests</label>
+                        <input id="server-sync-pairing-code" type="text" readonly autocomplete="off" />
+                        <button id="copy-server-sync-code" class="action-button secondary" type="button">
+                            <span class="material-symbols-outlined" aria-hidden="true">content_copy</span>
+                            Copy pairing code
+                        </button>
+                    </section>
+                    <button id="server-sync-disconnect" class="action-button danger" type="button" hidden>
+                        <span class="material-symbols-outlined" aria-hidden="true">link_off</span>
+                        Disconnect live sync
+                    </button>
+                </div>
+                <p class="status">The pairing code expires after 30 minutes. The server relays only WebRTC signalling; sync data stays on the WebRTC data channel.</p>
             </div>
         </dialog>
         <dialog id="live-sync-dialog" class="sync-dialog">
@@ -260,7 +312,7 @@
                 <header class="sync-header">
                     <span class="material-symbols-outlined sync-header-icon" aria-hidden="true">lan</span>
                     <div>
-                        <h2>WebRTC Live Sync</h2>
+                        <h2>Hotspot-mediated WebRTC Live Sync</h2>
                         <p id="live-sync-message" class="status">Choose whether this device is hosting or joining.</p>
                     </div>
                 </header>

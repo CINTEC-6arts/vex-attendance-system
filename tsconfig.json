@@ -19,6 +19,7 @@
     "include": [
         "lib/**/*.ts",
         "scripts/**/*.ts",
+        "server/**/*.ts",
         "src/**/*.ts",
         "tests/**/*.ts",
     ]

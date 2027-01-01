@@ -1,16 +1,16 @@
-# QR-mediated WebRTC live sync
+# Hotspot-mediated WebRTC live sync
 
 WebRTC pairing is independent of the selected event and access level. A host
 and guests can establish a direct connection first; event data is exchanged
 only after both devices select compatible data. The existing QR Snapshot Sync
-format remains unchanged. This document describes the current QR/manual-
-signalling implementation. The proposed additional signalling option is
+format remains unchanged. The additional signalling option is
 documented in [Server-mediated WebRTC live sync](./SERVER_MEDIATED_WEBRTC_LIVE_SYNC.md).
 
 ## Pairing
 
-1. Open **Sync methods**, then choose **WebRTC Live Sync** on each device.
-   This existing UI option is the QR-mediated flow described here and is
+1. Open **Sync methods**, then choose **Hotspot-mediated WebRTC Live Sync** on
+   each device.
+   This existing UI option is the hotspot-mediated flow described here and is
    available before an event is selected or unlocked.
 2. Connect devices to the same local network or hotspot.
 3. Choose **QR** or **Copy and paste** on both devices. Both methods transfer
