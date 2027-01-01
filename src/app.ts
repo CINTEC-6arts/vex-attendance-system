@@ -309,7 +309,7 @@ function updateAccessControls(): void {
     core.syncAttendanceButton.setAttribute("aria-label", syncLabel);
     core.syncAttendanceButton.title = syncLabel;
     core.chooseLiveSyncButton.hidden = false;
-    core.chooseQrSyncButton.hidden = !core.state.accessLevel;
+    core.chooseSnapshotSyncButton.hidden = !core.state.accessLevel;
     core.hostWebRTCButton.hidden = false;
     core.retryConfidentialAccessButton.hidden = (!event?.access.permissive && !remoteDowngradeRequiresReauth)
         || (core.state.accessLevel === "permissive" && confidentialRetryUsed)
