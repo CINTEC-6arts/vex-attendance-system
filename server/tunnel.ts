@@ -14,8 +14,6 @@ export async function startQuickTunnel(
 ): Promise<QuickTunnel> {
     await install(bin, {});
     const tunnel = Tunnel.quick(localUrl);
-    tunnel.on("stdout", (output: string) => logTunnelOutput("stdout", output));
-    tunnel.on("stderr", (output: string) => logTunnelOutput("stderr", output));
     try {
         const rawUrl = await waitForUrl(tunnel, timeoutMs);
         const url = validateTunnelUrl(rawUrl);
@@ -28,13 +26,6 @@ export async function startQuickTunnel(
         tunnel.stop();
         throw error;
     }
-}
-
-function logTunnelOutput(stream: "stdout" | "stderr", output: string): void {
-    output.split(/\r?\n/).forEach((line) => {
-        const message = line.trim();
-        if (message) log(`cloudflared ${stream}: ${message}`);
-    });
 }
 
 function waitForUrl(tunnel: Tunnel, timeoutMs: number): Promise<string> {
