@@ -31,7 +31,17 @@ export type SyncConflictReviewDependencies = {
     attendanceStatus: typeof core.AttendanceStatus;
 };
 
-export function createSyncConflictReview(dependencies: SyncConflictReviewDependencies) {
+export type SyncConflictReviewController = {
+    clear(): void;
+    add(record: core.RecordEntry, incoming: core.AttendanceStatus, sourceDevice: core.SyncDevice): void;
+    hasConflicts(): boolean;
+    render(importedCounts: Map<core.AttendanceStatus, number>, importedCount: number, liveInitial: boolean): void;
+    applySelected(): number;
+};
+
+export function createSyncConflictReview(
+    dependencies: SyncConflictReviewDependencies,
+): SyncConflictReviewController {
     const pendingChoices = new Map<string, PendingSyncChoice>();
 
     function clear(): void {
