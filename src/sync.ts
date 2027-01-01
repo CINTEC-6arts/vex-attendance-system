@@ -929,6 +929,10 @@ function getCurrentClientChannel(): RTCDataChannel | null {
     return clientState.channel;
 }
 
+app.setLiveSyncConnectionCheck(
+    () => clientState.channel?.readyState === "open" || getOpenHostChannelCount() > 0,
+);
+
 function renderLiveHostPeers(): void {
     hostPeerManagement.renderPeers();
 }

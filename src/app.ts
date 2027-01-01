@@ -162,8 +162,16 @@ export const scheduleLayoutRecalculation = (): void => {
 };
 window.addEventListener("resize", scheduleLayoutRecalculation, { passive: true });
 
-window.addEventListener('beforeunload', event => {
-    event.preventDefault();
+let hasActiveLiveSyncConnection = (): boolean => false;
+
+export function setLiveSyncConnectionCheck(check: () => boolean): void {
+    hasActiveLiveSyncConnection = check;
+}
+
+window.addEventListener("beforeunload", (event) => {
+    if (core.state.eventId || hasActiveLiveSyncConnection()) {
+        event.preventDefault();
+    }
 });
 
 function display(value: string) {
