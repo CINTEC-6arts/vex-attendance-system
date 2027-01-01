@@ -31,6 +31,7 @@ import {
     type HostLiveSyncMessageDependencies,
 } from "#src/sync/live/host/messages";
 import { QrSnapshotScanner } from "#src/sync/snapshot/qrScanner";
+import { createSyncConflictReview } from "#src/sync/snapshot/conflictReview";
 import { bindSyncUi } from "#src/sync/uiBindings";
 import { createLocalWebRtcSignal } from "#src/sync/live/shared/webrtcNegotiation";
 import {
@@ -103,6 +104,26 @@ const liveRevisionReconciliation = createLiveRevisionReconciliation({
     notInspectedStatus: core.InspectionStatus.NOT_INSPECTED,
 });
 const liveSessionStore = new BrowserLiveSessionStore(core.showErrorPopup);
+const syncConflictReview = createSyncConflictReview({
+    statusTally: core.syncStatusTally,
+    statusTallyTemplate: core.syncStatusTallyTemplate,
+    reviewTableTemplate: core.syncReviewTableTemplate,
+    reviewRowTemplate: core.syncReviewRowTemplate,
+    reviewList: core.syncReviewList,
+    conflictHeading: core.syncConflictHeading,
+    conflictIcon: core.syncConflictIcon,
+    conflictLabelText: core.syncConflictLabelText,
+    applyReviewButton: core.applySyncReviewButton,
+    reviewSummary: core.syncReviewSummary,
+    reviewDialog: core.syncReviewDialog,
+    child: core.child,
+    getAttendanceStatus: core.getAttendanceStatus,
+    setAttendanceStatus: (record, status, source, sourceDevice) =>
+        core.setAttendanceStatus(record, status, source, sourceDevice),
+    attendanceKey: core.attendanceKey,
+    isAttendanceStatus: core.isAttendanceStatus,
+    attendanceStatus: core.AttendanceStatus,
+});
 const hostState = new HostLiveSyncState();
 const clientState = new ClientLiveSyncState(liveSessionStore.session?.hostDeviceId || null);
 let liveScanRunner: (() => void) | null = null;
@@ -161,12 +182,6 @@ const liveSyncKeepAlive = createLiveSyncKeepAlive({
 });
 const intentionallyClosedLiveChannels = new WeakSet<RTCDataChannel>();
 let liveSnapshotReceiveQueue: Promise<void> = Promise.resolve();
-const discrepancies = new Map<string, { name: string; local: core.AttendanceStatus; incoming: core.AttendanceStatus }>();
-const pendingSyncChoices = new Map<string, {
-    record: core.RecordEntry;
-    incoming: core.AttendanceStatus;
-    sourceDevice: core.SyncDevice | null;
-}>();
 const liveSyncAuthentication = createLiveSyncAuthentication({
     hostState,
     clientState,
@@ -1487,8 +1502,7 @@ async function applySyncPayload(
         sourceDevice,
         liveInitial,
     );
-    discrepancies.clear();
-    pendingSyncChoices.clear();
+    syncConflictReview.clear();
     const importedCounts = new Map<core.AttendanceStatus, number>(core.attendanceStatuses.map((status) => [status, 0]));
     const statuses = decodePackedStatuses(payload.s);
     statuses.forEach((entry) => {
@@ -1497,8 +1511,7 @@ async function applySyncPayload(
         const incoming = entry[1];
         const local = core.getAttendanceStatus(record);
         if (local !== core.AttendanceStatus.UNPROCESSED && local !== incoming) {
-            discrepancies.set(core.attendanceKey(record), { name: record.name, local, incoming });
-            pendingSyncChoices.set(core.attendanceKey(record), { record, incoming, sourceDevice });
+            syncConflictReview.add(record, incoming, sourceDevice);
             return;
         }
         core.setAttendanceStatus(record, incoming, source, sourceDevice);
@@ -1509,78 +1522,11 @@ async function applySyncPayload(
     const importedCount = [...importedCounts.values()].reduce((total, count) => total + count, 0);
     if (!live) {
         await refreshSyncQr();
-        core.syncMessage.textContent = discrepancies.size
+        core.syncMessage.textContent = syncConflictReview.hasConflicts()
             ? "Review the flagged differences before applying them."
             : "Ready to scan or share the updated QR code.";
     }
-    core.syncStatusTally.replaceChildren(...[
-        [core.AttendanceStatus.PRESENT, "Present", "check"],
-        [core.AttendanceStatus.ABSENT, "Absent", "close"],
-        [core.AttendanceStatus.FLAGGED, "Flagged", "flag"],
-    ].map(([status, label, icon]) => {
-        const item = core.syncStatusTallyTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
-        item.classList.add(status as string);
-        const tallyIcon = core.child<HTMLElement>(item, ".sync-tally-icon");
-        tallyIcon.textContent = icon as string;
-        tallyIcon.title = label as string;
-        core.child<HTMLElement>(item, ".sync-tally-count").textContent = String(importedCounts.get(status as core.AttendanceStatus) || 0);
-        core.child<HTMLElement>(item, ".sync-tally-label").textContent = label as string;
-        return item;
-    }));
-    const statusIcons: Record<core.AttendanceStatus, string> = {
-        [core.AttendanceStatus.UNPROCESSED]: "question_mark",
-        [core.AttendanceStatus.PRESENT]: "check",
-        [core.AttendanceStatus.ABSENT]: "close",
-        [core.AttendanceStatus.FLAGGED]: "flag",
-    };
-    const table = core.syncReviewTableTemplate.content.firstElementChild!.cloneNode(true) as HTMLTableElement;
-    const body = core.child<HTMLTableSectionElement>(table, "tbody");
-    [...pendingSyncChoices].forEach(([key, choice]) => {
-        const row = core.syncReviewRowTemplate.content.firstElementChild!.cloneNode(true) as HTMLTableRowElement;
-        const local = core.getAttendanceStatus(choice.record);
-        core.child<HTMLElement>(row, ".sync-review-team-number").textContent = choice.record.teamCode;
-        core.child<HTMLElement>(row, ".sync-review-division").textContent = `${choice.record.division} · ${choice.record.organisation}`;
-        core.child<HTMLElement>(row, ".sync-review-person").textContent = choice.record.name;
-        const choiceButtons = row.querySelectorAll<HTMLButtonElement>(".sync-choice-button");
-        const options: Array<[string, core.AttendanceStatus, string]> = [
-            ["local", local, "This device"],
-            ["incoming", choice.incoming, "Scanned device"],
-        ];
-        options.forEach(([source, status, label], index) => {
-            const button = choiceButtons[index];
-            button.dataset.syncChoice = key;
-            button.dataset.syncSource = source;
-            button.dataset.syncStatus = status;
-            button.setAttribute("aria-pressed", source === "local" ? "true" : "false");
-            button.setAttribute("aria-label", `${label}: ${status}`);
-            const icon = document.createElement("span");
-            icon.className = `material-symbols-outlined sync-status-icon ${status}`;
-            icon.setAttribute("aria-hidden", "true");
-            icon.title = status;
-            icon.textContent = statusIcons[status];
-            const statusLabel = document.createElement("span");
-            statusLabel.className = "sync-status-label";
-            statusLabel.textContent = status;
-            button.replaceChildren(icon, statusLabel);
-        });
-        body.append(row);
-    });
-    core.syncReviewList.replaceChildren(table);
-    core.syncConflictHeading.hidden = false;
-    const hasConflicts = pendingSyncChoices.size > 0;
-    core.syncConflictIcon.textContent = hasConflicts ? "warning" : "check_circle";
-    core.syncConflictLabelText.textContent = hasConflicts ? "Conflicts to resolve" : "No conflicts to resolve";
-    core.syncConflictHeading.classList.toggle("has-conflicts", hasConflicts);
-    core.syncReviewList.hidden = !hasConflicts;
-    core.applySyncReviewButton.hidden = !hasConflicts;
-    core.syncReviewSummary.textContent = pendingSyncChoices.size
-        ? `${importedCount} imported successfully. ${pendingSyncChoices.size} conflicting status${pendingSyncChoices.size === 1 ? "" : "es"} need review.`
-        : `${importedCount} status${importedCount === 1 ? "" : "es"} imported successfully.`;
-    // The first live pairing snapshot may contain conflicts. Regular QR scans
-    // keep the existing summary behavior, while later live snapshots auto-merge.
-    if (!liveInitial || pendingSyncChoices.size > 0) {
-        if (!core.syncReviewDialog.open) core.syncReviewDialog.showModal();
-    }
+    syncConflictReview.render(importedCounts, importedCount, liveInitial);
 }
 
 async function openQrSnapshotSync(): Promise<void> {
@@ -1775,18 +1721,10 @@ bindSyncUi({
         void app.cancelCurrentEventPassword();
     },
     applySyncReview: async () => {
-        let appliedCount = 0;
-        core.syncReviewList.querySelectorAll<HTMLButtonElement>(".sync-choice-button[aria-pressed='true']").forEach((button) => {
-            const choice = pendingSyncChoices.get(button.dataset.syncChoice || "");
-            const status = button.dataset.syncStatus;
-            if (!choice || !status || !core.isAttendanceStatus(status)) return;
-            core.setAttendanceStatus(choice.record, status, "qr-sync", choice.sourceDevice);
-            appliedCount += 1;
-        });
+        const appliedCount = syncConflictReview.applySelected();
         core.saveAttendance();
         core.renderPreservingScrollCallback();
-        pendingSyncChoices.clear();
-        discrepancies.clear();
+        syncConflictReview.clear();
         core.syncReviewDialog.close();
         core.syncMessage.textContent = `Applied ${appliedCount} reviewed status${appliedCount === 1 ? "" : "es"}.`;
         if (core.syncDialog.open) await refreshSyncQr();
