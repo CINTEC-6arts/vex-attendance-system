@@ -2,6 +2,7 @@ import * as QRCode from "qrcode";
 import * as core from "#src/core";
 import * as app from "#src/app";
 import { BrowserSyncCamera } from "#src/sync/browserCamera";
+import { BrowserLiveSessionStore, LiveSyncRole, type PersistedHostPeer } from "#src/sync/liveSessionStore";
 import { BrowserLiveRevisionStore } from "#src/sync/liveRevisionStore";
 import { unpackInspectionStatuses } from "#lib/inspectionSync";
 import {
@@ -54,78 +55,14 @@ import {
 
 const syncCamera = new BrowserSyncCamera();
 const liveRevisionStore = new BrowserLiveRevisionStore();
+const liveSessionStore = new BrowserLiveSessionStore(core.showErrorPopup);
 let liveScanRunner: (() => void) | null = null;
 let lastScannedPayload = "";
 let lastScannedAt = 0;
-enum LiveSyncRole {
-    HOST = "host",
-    CLIENT = "client",
-}
 type LivePairingMethod = "qr" | "manual";
-type PersistedHostPeer = {
-    deviceId: string;
-    deviceName?: string;
-    forcedPermissive: boolean;
-};
-type PersistedLiveSession = {
-    v: 1;
-    role: LiveSyncRole | null;
-    hostDeviceId: string | null;
-    peers: PersistedHostPeer[];
-};
-const liveSessionStorageKey = "vex-live-sync-session-v1";
-
-function isPersistedLiveSession(value: unknown): value is PersistedLiveSession {
-    if (!value || typeof value !== "object") return false;
-    const stored = value as Partial<PersistedLiveSession>;
-    return stored.v === 1
-        && (stored.role === null || stored.role === LiveSyncRole.HOST || stored.role === LiveSyncRole.CLIENT)
-        && (stored.hostDeviceId === null
-            || (typeof stored.hostDeviceId === "string" && stored.hostDeviceId.length <= 128))
-        && Array.isArray(stored.peers)
-        && stored.peers.every((peer) =>
-            Boolean(peer)
-            && typeof peer.deviceId === "string"
-            && peer.deviceId.length > 0
-            && peer.deviceId.length <= 128
-            && (peer.deviceName === undefined
-                || (typeof peer.deviceName === "string" && peer.deviceName.length <= 40))
-            && typeof peer.forcedPermissive === "boolean"
-        );
-}
-
-function readPersistedLiveSession(): PersistedLiveSession | null {
-    const raw = localStorage.getItem(liveSessionStorageKey);
-    if (!raw) return null;
-    try {
-        const value: unknown = JSON.parse(raw);
-        if (isPersistedLiveSession(value)) return value;
-    } catch (sessionError) {
-        localStorage.removeItem(liveSessionStorageKey);
-        core.showErrorPopup(
-            `Saved live-sync session data could not be read: ${sessionError instanceof Error ? sessionError.message : String(sessionError)
-            }`,
-        );
-        return null;
-    }
-    localStorage.removeItem(liveSessionStorageKey);
-    core.showErrorPopup("Saved live-sync session data was invalid and has been cleared.");
-    return null;
-}
-
-const restoredLiveSession = readPersistedLiveSession();
-const persistedHostPeers = new Map(
-    (restoredLiveSession?.peers || []).map((peer) => [
-        peer.deviceId,
-        {
-            deviceId: peer.deviceId,
-            ...(peer.deviceName ? { deviceName: peer.deviceName } : {}),
-            forcedPermissive: peer.forcedPermissive,
-        },
-    ]),
-);
-let liveRole: LiveSyncRole | null = restoredLiveSession?.role || null;
-let liveClientHostDeviceId = restoredLiveSession?.hostDeviceId || null;
+const persistedHostPeers = liveSessionStore.peers;
+let liveRole: LiveSyncRole | null = liveSessionStore.session?.role || null;
+let liveClientHostDeviceId = liveSessionStore.session?.hostDeviceId || null;
 let livePairingMethod: LivePairingMethod = "qr";
 let liveInitialSnapshotPending = false;
 let guestAwaitingConflictResolution = false;
@@ -345,7 +282,7 @@ function disconnectLiveSync(): void {
     core.liveClientOfferText.value = "";
     core.liveClientAnswerText.value = "";
     if (core.liveHostPeerDialog.open) core.liveHostPeerDialog.close();
-    localStorage.removeItem(liveSessionStorageKey);
+    liveSessionStore.clear();
     updateLivePairingPresentation();
 }
 
@@ -670,19 +607,11 @@ function sendHostDeviceName(session: string, channel: RTCDataChannel): void {
 }
 
 function persistLiveSession(): void {
-    localStorage.setItem(liveSessionStorageKey, JSON.stringify({
-        v: 1,
-        role: liveRole,
-        hostDeviceId: liveClientHostDeviceId,
-        peers: [...persistedHostPeers.values()],
-    } satisfies PersistedLiveSession));
+    liveSessionStore.persist(liveRole, liveClientHostDeviceId);
 }
 
 function rememberHostPeer(deviceId: string, deviceName?: string): PersistedHostPeer {
-    const existing = persistedHostPeers.get(deviceId);
-    const peer = existing || { deviceId, forcedPermissive: false };
-    if (deviceName !== undefined) peer.deviceName = deviceName;
-    persistedHostPeers.set(deviceId, peer);
+    const peer = liveSessionStore.rememberPeer(deviceId, deviceName);
     persistLiveSession();
     return peer;
 }
