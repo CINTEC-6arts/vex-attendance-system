@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import fs from "fs";
+import os from "os";
+import path from "path";
 import { decryptFile } from "#lib/cryptHelper";
 import { parseCSVRows } from "#lib/csv";
 import { pack } from "#lib/pack";
