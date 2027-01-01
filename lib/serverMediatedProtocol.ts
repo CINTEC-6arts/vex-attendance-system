@@ -11,8 +11,8 @@ export const maxServerSignalLength = 64 * 1024;
 export const serverInviteSecretLength = 5;
 
 const inviteAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-const pairingCodeAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789~!@#$%^&*=+<>?";
-const pairingCodePattern = /^[A-Z0-9~!@#$%^&*=+<>?]{6}$/;
+const pairingCodeAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789~!@#$%^&*=+<>?-";
+const pairingCodePattern = /^[A-Z0-9~!@#$%^&*=+<>?\-]{6}$/;
 const inviteSecretPattern = /^[A-Z0-9]{5}$/;
 const inviteSecretValueCount = 36n ** BigInt(serverInviteSecretLength);
 const pairingCodeLocatorStates = 2n ** 8n;
@@ -83,7 +83,7 @@ export function formatPairingCode(discoverySha: string, secret: string): string 
 }
 
 export function parsePairingCode(value: string): PairingCode {
-    const normalized = value.trim().replace(/[\s-]/g, "").toUpperCase();
+    const normalized = value.replace(/\s/g, "").toUpperCase();
     if (!pairingCodePattern.test(normalized)) {
         throw new Error("Enter the six-character server pairing code.");
     }

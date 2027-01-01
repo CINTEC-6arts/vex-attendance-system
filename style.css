@@ -1696,6 +1696,7 @@ select:focus {
     display: flex;
     align-items: center;
     justify-content: center;
+    gap: .8em;
     width: 100%;
     min-height: 50px;
 }
@@ -1706,15 +1707,6 @@ select:focus {
     justify-content: center;
     gap: .16em;
     min-width: 0;
-}
-
-.server-sync-code-separator {
-    flex: 0 0 auto;
-    margin: 0 .35em;
-    color: var(--accent);
-    font-size: 24px;
-    font-weight: 800;
-    line-height: 1;
 }
 
 .server-sync-code-slot {
@@ -1888,7 +1880,7 @@ select:focus {
     outline-offset: 2px;
 }
 
-.server-sync-disconnect[hidden] {
+.server-sync-header .server-sync-disconnect[hidden] {
     display: none;
 }
 

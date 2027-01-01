@@ -4,7 +4,7 @@ export function updatePairingCodeSlots(input: HTMLInputElement): void {
         throw new Error("The pairing code display must contain exactly six slots.");
     }
 
-    const code = input.value.replace(/[\s-]/g, "").toUpperCase().slice(0, slots.length);
+    const code = input.value.replace(/\s/g, "").toUpperCase().slice(0, slots.length);
     const active = document.activeElement === input && !input.readOnly && !input.disabled;
     const currentIndex = code.length < slots.length ? code.length : -1;
     slots.forEach((slot, index) => {

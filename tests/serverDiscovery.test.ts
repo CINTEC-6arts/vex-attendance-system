@@ -39,7 +39,7 @@ test("discovery selects the newest active commit matching the pairing-code locat
     ])));
 
     const code = formatPairingCode(discoverySha, "A1B2C");
-    const result = await resolveServerDiscoveryRecord(`${code.slice(0, 3)}-${code.slice(3)}`, fetcher, Date.parse("2026-01-01T00:01:00.000Z"));
+    const result = await resolveServerDiscoveryRecord(`${code.slice(0, 3)} ${code.slice(3)}`, fetcher, Date.parse("2026-01-01T00:01:00.000Z"));
 
     expect(result.code).toBe(code);
     expect(result.record.tunnelUrl).toBe("https://active.trycloudflare.com");
