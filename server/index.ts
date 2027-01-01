@@ -3,10 +3,12 @@ import { fileURLToPath } from "url";
 import {
     parseGuestToServerMessage,
     parseHostToServerMessage,
+    serverDiscoveryBranch,
+    serverDiscoveryRepository,
     serverSignalProtocolVersion,
 } from "#lib/serverMediatedProtocol";
 import { readServerConfig } from "./config";
-import { GitHubDiscoveryRepository } from "./discovery";
+import { GitDiscoveryRepository } from "./discovery";
 import {
     ServerMediatedRelaySession,
     ServerProtocolError,
@@ -31,10 +33,9 @@ type GuestSocketData = {
 };
 
 const config = readServerConfig();
-const discovery = new GitHubDiscoveryRepository({
-    token: config.githubToken,
-    repository: config.discoveryRepository,
-    branch: config.discoveryBranch,
+const discovery = new GitDiscoveryRepository({
+    repository: serverDiscoveryRepository,
+    branch: serverDiscoveryBranch,
 });
 const projectRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const distRoot = resolve(projectRoot, "dist");

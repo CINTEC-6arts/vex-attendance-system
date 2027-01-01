@@ -1,22 +1,12 @@
-import {
-    serverDiscoveryBranch,
-    serverDiscoveryRepository,
-} from "#lib/serverMediatedProtocol";
-
 export type ServerConfig = {
-    githubToken: string;
     hostPort: number;
     guestPort: number;
-    discoveryRepository: string;
-    discoveryBranch: string;
     allowedGuestOrigins: Set<string>;
     maxGuests: number;
     maxUnauthenticatedGuests: number;
 };
 
 export function readServerConfig(environment: NodeJS.ProcessEnv = process.env): ServerConfig {
-    const githubToken = environment.GITHUB_TOKEN?.trim();
-    if (!githubToken) throw new Error("Set GITHUB_TOKEN with contents-write access to the discovery repository.");
     const hostPort = readPort(environment.HOST_PORT, 3000);
     const guestPort = readPort(environment.GUEST_PORT, 3001);
     if (hostPort === guestPort) throw new Error("HOST_PORT and GUEST_PORT must be different.");
@@ -41,11 +31,8 @@ export function readServerConfig(environment: NodeJS.ProcessEnv = process.env): 
     }
 
     return {
-        githubToken,
         hostPort,
         guestPort,
-        discoveryRepository: serverDiscoveryRepository,
-        discoveryBranch: serverDiscoveryBranch,
         allowedGuestOrigins,
         maxGuests: readBoundedInteger(environment.MAX_GUESTS, 8, 1, 16),
         maxUnauthenticatedGuests: readBoundedInteger(environment.MAX_UNAUTHENTICATED_GUESTS, 16, 1, 64),

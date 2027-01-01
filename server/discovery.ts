@@ -1,30 +1,34 @@
+import { mkdtemp, rm } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
 import {
     createDiscoveryCommitMessage,
     serverInviteLifetimeMs,
 } from "#lib/serverMediatedProtocol";
 
-type GitHubDiscoveryDependencies = {
-    token: string;
+export type GitDiscoveryRunner = (arguments_: string[]) => Promise<string>;
+
+type GitDiscoveryDependencies = {
     repository: string;
     branch: string;
-    fetcher?: typeof fetch;
+    runGit?: GitDiscoveryRunner;
 };
 
-type GitHubObject = Record<string, unknown>;
+export class GitDiscoveryRepository {
+    private readonly remoteUrl: string;
+    private readonly runGit: GitDiscoveryRunner;
 
-export class GitHubDiscoveryRepository {
-    private readonly fetcher: typeof fetch;
-    private readonly repositoryPath: string;
-
-    constructor(private readonly dependencies: GitHubDiscoveryDependencies) {
-        this.fetcher = dependencies.fetcher || fetch;
+    constructor(private readonly dependencies: GitDiscoveryDependencies) {
         if (!/^[\w.-]+\/[\w.-]+$/.test(dependencies.repository)) {
-            throw new Error("DISCOVERY_REPOSITORY must use owner/repository format.");
+            throw new Error("The discovery repository must use owner/repository format.");
         }
-        if (!dependencies.branch || dependencies.branch.startsWith("-")) {
-            throw new Error("DISCOVERY_BRANCH is invalid.");
+        if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(dependencies.branch)
+            || dependencies.branch.includes("..")
+            || dependencies.branch.endsWith("/")) {
+            throw new Error("The discovery branch is invalid.");
         }
-        this.repositoryPath = `repos/${dependencies.repository}`;
+        this.remoteUrl = `https://github.com/${dependencies.repository}.git`;
+        this.runGit = dependencies.runGit || runGitCommand;
     }
 
     async publishSession(tunnelUrl: string, createdAt: Date = new Date()): Promise<{
@@ -34,78 +38,71 @@ export class GitHubDiscoveryRepository {
     }> {
         const expiresAt = new Date(createdAt.getTime() + serverInviteLifetimeMs);
         const message = createDiscoveryCommitMessage(tunnelUrl, createdAt, expiresAt);
-        const encodedBranch = encodeURIComponent(this.dependencies.branch);
-        const ref = await this.request(
-            `${this.repositoryPath}/git/ref/heads/${encodedBranch}`,
-            { method: "GET" },
-        );
-        const parentSha = nestedString(ref, "object", "sha");
-        const parent = await this.request(`${this.repositoryPath}/git/commits/${parentSha}`, { method: "GET" });
-        const treeSha = nestedString(parent, "tree", "sha");
-        const commit = await this.request(`${this.repositoryPath}/git/commits`, {
-            method: "POST",
-            body: JSON.stringify({
-                message,
-                tree: treeSha,
-                parents: [parentSha],
-            }),
-        });
-        const sha = requiredString(commit, "sha");
-        const update = await this.request(`${this.repositoryPath}/git/refs/heads/${encodedBranch}`, {
-            method: "PATCH",
-            body: JSON.stringify({ sha, force: false }),
-        });
-        if (requiredString(update, "object", "sha") !== sha) {
-            throw new Error("GitHub did not confirm the discovery commit.");
-        }
-        return {
-            sha,
-            createdAt: createdAt.toISOString(),
-            expiresAt: expiresAt.toISOString(),
-        };
-    }
-
-    private async request(path: string, init: { method: string; body?: string }): Promise<GitHubObject> {
-        const response = await this.fetcher(`https://api.github.com/${path}`, {
-            method: init.method,
-            headers: {
-                Accept: "application/vnd.github+json",
-                Authorization: `Bearer ${this.dependencies.token}`,
-                "Content-Type": "application/json",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
-            ...(init.body ? { body: init.body } : {}),
-            signal: AbortSignal.timeout(10_000),
-        });
-        if (!response.ok) {
-            throw new Error(`GitHub discovery request failed (${response.status}).`);
-        }
-        let value: unknown;
+        const workspace = await mkdtemp(join(tmpdir(), "vex-attendance-discovery-"));
+        const checkout = join(workspace, "discovery");
         try {
-            value = await response.json();
-        } catch {
-            throw new Error("GitHub returned an invalid discovery response.");
+            await this.runGit([
+                "clone",
+                "--depth",
+                "1",
+                "--single-branch",
+                "--branch",
+                this.dependencies.branch,
+                this.remoteUrl,
+                checkout,
+            ]);
+            await this.runGit([
+                "-C",
+                checkout,
+                "-c",
+                "user.name=VEX Attendance System",
+                "-c",
+                "user.email=vex-attendance-sync@users.noreply.github.com",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--allow-empty",
+                "--message",
+                message,
+            ]);
+            const sha = await this.runGit(["-C", checkout, "rev-parse", "HEAD"]);
+            if (!/^[a-f0-9]{40}$/i.test(sha)) {
+                throw new Error("Git returned an invalid discovery commit SHA.");
+            }
+            await this.runGit([
+                "-C",
+                checkout,
+                "push",
+                "origin",
+                `HEAD:refs/heads/${this.dependencies.branch}`,
+            ]);
+            return {
+                sha,
+                createdAt: createdAt.toISOString(),
+                expiresAt: expiresAt.toISOString(),
+            };
+        } finally {
+            await rm(workspace, { recursive: true, force: true });
         }
-        if (!isObject(value)) throw new Error("GitHub returned an invalid discovery response.");
-        return value;
     }
 }
 
-function nestedString(value: GitHubObject, objectKey: string, key: string): string {
-    const object = value[objectKey];
-    if (!isObject(object)) throw new Error("GitHub returned an invalid discovery response.");
-    return requiredString(object, key);
-}
-
-function requiredString(value: GitHubObject, key: string, nestedKey?: string): string {
-    if (nestedKey) return nestedString(value, key, nestedKey);
-    const field = value[key];
-    if (typeof field !== "string" || !field) {
-        throw new Error("GitHub returned an invalid discovery response.");
+async function runGitCommand(arguments_: string[]): Promise<string> {
+    const child = Bun.spawn(["git", ...arguments_], {
+        stdin: "inherit",
+        stdout: "pipe",
+        stderr: "pipe",
+    });
+    const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+    ]);
+    if (exitCode !== 0) {
+        const detail = stderr.trim() || stdout.trim();
+        throw new Error(detail
+            ? `Git discovery operation failed (${exitCode}): ${detail.slice(-500)}`
+            : `Git discovery operation failed (${exitCode}).`);
     }
-    return field;
-}
-
-function isObject(value: unknown): value is GitHubObject {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
+    return stdout.trim();
 }

@@ -5,7 +5,7 @@
     "scripts": {
         "build": "bun run _clean-dist && bun run _pack-data --production && bun build index.html src/argon2Worker.ts --outdir=dist --sourcemap=external --minify",
         "watch": "bun run _clean-dist && bun run _pack-data && bun build index.html src/argon2Worker.ts --outdir=dist --sourcemap=external --minify --entry-naming=\"[name].[ext]\" --chunk-naming=\"[name].[ext]\" --asset-naming=\"[name].[ext]\" --watch",
-        "server:live-sync": "bun run server/index.ts",
+        "server": "bun run server/index.ts",
         "_clean-dist": "bun scripts/clean-dist.ts",
         "_pack-data": "bun scripts/pack-data.ts",
         "typecheck": "tsc --noEmit"
@@ -20,12 +20,12 @@
         "@types/node": "^26.6.12",
         "@types/qrcode": "^1.5.6",
         "archiver": "^8.0.0",
+        "cloudflared": "0.9.0",
         "inherits": "^2.0.4",
         "minimatch": "^11.0.22",
         "typescript": "latest"
     },
     "dependencies": {
-        "cloudflared": "0.9.0",
         "fflate": "^0.8.4",
         "hash-wasm": "^4.13.0",
         "jsqr": "^1.4.0",

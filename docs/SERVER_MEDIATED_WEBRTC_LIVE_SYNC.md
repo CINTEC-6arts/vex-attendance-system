@@ -38,13 +38,19 @@ Build the application and start the service from the repository root:
 ```powershell
 bun install --frozen-lockfile
 bun run build
-$env:GITHUB_TOKEN = "<token>"
-bun run server:live-sync
+bun run server
 ```
 
-`GITHUB_TOKEN` must have read and write **Contents** access to
-`CINTEC-6arts/upload-bin`. It is used only by the local service to publish the
-discovery commit; do not put it in browser code, commit messages, or logs.
+The service publishes discovery records with the native `git` executable. It
+clones the discovery repository into a temporary directory, creates an empty
+metadata commit, pushes it, and removes the temporary checkout. Git inherits
+the current user's configured credential helpers, so sign in with the local
+Git credential manager and ensure that account has push access to
+`CINTEC-6arts/upload-bin`. No GitHub token is required. The commit author is
+the VEX Attendance System service identity; no local Git author configuration
+is needed. Complete any first-use credential-manager prompt in the console or
+browser.
+
 Cloudflare Quick Tunnel's `cloudflared` executable is installed by the
 `cloudflared` package when the service starts.
 
@@ -120,7 +126,8 @@ does not relay DataChannel traffic and is not a substitute for TURN.
 
 - The discovery record and tunnel URL are public; they contain no invite code,
   event password, or attendance data.
-- The GitHub token remains on the host service.
+- Git uses the host user's configured credential helper; credentials are not
+  placed in the discovery commit or sent to browsers.
 - Host claim uses a one-use ticket that expires after 30 seconds. Guest
   authentication is required within five seconds of opening its WebSocket.
 - Signalling is versioned and size-limited. The service rejects guest origins
