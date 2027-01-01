@@ -1,7 +1,7 @@
 import * as QRCode from "qrcode";
-import jsQR from "jsqr";
 import * as core from "#src/core";
 import * as app from "#src/app";
+import { BrowserSyncCamera } from "#src/sync/browserCamera";
 import { packInspectionStatuses, unpackInspectionStatuses } from "#lib/inspectionSync";
 import { createLiveSyncProof, verifyLiveSyncProof } from "#lib/liveSyncAuth";
 import { createPermissiveLiveSnapshot } from "#lib/liveSyncPayload";
@@ -34,14 +34,10 @@ import {
     type DeferredLiveSyncEnvelope,
 } from "#lib/liveSyncDeferred";
 
-let syncStream: MediaStream | null = null;
-let syncCameraRequestId = 0;
-let scanLoopActive = false;
-let liveScanLoopActive = false;
+const syncCamera = new BrowserSyncCamera();
 let liveScanRunner: (() => void) | null = null;
 let lastScannedPayload = "";
 let lastScannedAt = 0;
-let lockedSyncOrientation: OrientationLockType | null = null;
 enum LiveSyncRole {
     HOST = "host",
     CLIENT = "client",
@@ -227,11 +223,7 @@ function requireConfidentialAccess(): void {
 }
 
 function stopSyncCamera(): void {
-    syncCameraRequestId += 1;
-    scanLoopActive = false;
-    liveScanLoopActive = false;
-    syncStream?.getTracks().forEach((track) => track.stop());
-    syncStream = null;
+    syncCamera.stop();
     core.syncVideo.srcObject = null;
     core.liveSyncVideo.srcObject = null;
 }
@@ -267,21 +259,11 @@ function resetFailedLiveJoin(): void {
 }
 
 async function lockSyncOrientation(): Promise<void> {
-    const orientation = screen.orientation;
-    if (!orientation?.lock) return;
-    const lockType: OrientationLockType = orientation.type.startsWith("landscape") ? "landscape" : "portrait";
-    try {
-        await orientation.lock(lockType);
-        lockedSyncOrientation = lockType;
-    } catch (orientationError) {
-        console.warn("Screen orientation could not be locked for QR sync.", orientationError);
-    }
+    await syncCamera.lockOrientation();
 }
 
 function unlockSyncOrientation(): void {
-    if (!lockedSyncOrientation) return;
-    screen.orientation.unlock();
-    lockedSyncOrientation = null;
+    syncCamera.unlockOrientation();
 }
 
 async function startSyncCamera(
@@ -292,96 +274,23 @@ async function startSyncCamera(
     live: boolean = false,
 ): Promise<void> {
     stopSyncCamera();
-    const requestId = syncCameraRequestId;
-    try {
-        if (!navigator.mediaDevices?.getUserMedia) {
-            throw new Error("Camera access is not available in this browser or page context.");
-        }
-        const videoConstraints: MediaTrackConstraints = {
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-        };
-        if (deviceId) videoConstraints.deviceId = { exact: deviceId };
-        else videoConstraints.facingMode = { ideal: "environment" };
-        const acquiredStream = await navigator.mediaDevices.getUserMedia({
-            video: videoConstraints,
-        });
-        if (requestId !== syncCameraRequestId
-            || (live && (!core.liveSyncDialog.open || livePairingMethod !== "qr"))) {
-            acquiredStream.getTracks().forEach((track) => track.stop());
-            return;
-        }
-        syncStream = acquiredStream;
-        const activeStream = syncStream;
-        activeStream.getVideoTracks()[0]?.addEventListener("ended", () => {
-            if (syncStream !== activeStream) return;
+    await syncCamera.start({
+        deviceId,
+        video,
+        select,
+        selectWrap,
+        live,
+        canContinue: () => !live || (core.liveSyncDialog.open && livePairingMethod === "qr"),
+        onCameraFailure: () => {
             stopSyncCamera();
-            video.hidden = true;
+            resetFailedLiveJoin();
+        },
+        onCameraEnded: () => {
+            stopSyncCamera();
             resetFailedLiveJoin();
             core.showErrorPopup("The selected video source stopped. Choose another camera to continue.");
-        });
-        video.srcObject = syncStream;
-        await video.play();
-        if (requestId !== syncCameraRequestId) return;
-        let devices: MediaDeviceInfo[] = [];
-        try {
-            devices = (await navigator.mediaDevices.enumerateDevices())
-                .filter((device) => device.kind === "videoinput");
-        } catch (enumerateError) {
-            console.warn("Available cameras could not be listed.", enumerateError);
-        }
-        if (requestId !== syncCameraRequestId) return;
-        const selectedId = syncStream.getVideoTracks()[0]?.getSettings().deviceId || deviceId || "";
-        select.replaceChildren(...devices.map((device, index) => {
-            const option = new Option(device.label || `Camera ${index + 1}`, device.deviceId);
-            option.selected = device.deviceId === selectedId;
-            return option;
-        }));
-        selectWrap.hidden = devices.length < 2;
-        if (live) liveScanLoopActive = true;
-        else scanLoopActive = true;
-    } catch (cameraError) {
-        if (requestId !== syncCameraRequestId) return;
-        stopSyncCamera();
-        video.hidden = true;
-        resetFailedLiveJoin();
-        throw cameraError;
-    }
-}
-
-async function detectQrCode(
-    video: HTMLVideoElement,
-    detector: BarcodeDetector | null,
-    canvas: HTMLCanvasElement,
-    context: CanvasRenderingContext2D | null,
-): Promise<string | undefined> {
-    if (detector) {
-        const codes = await detector.detect(video);
-        const detected = codes[0]?.rawValue;
-        if (detected) return detected;
-    }
-    if (!context) return undefined;
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    context.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const image = context.getImageData(0, 0, canvas.width, canvas.height);
-    return jsQR(image.data, image.width, image.height)?.data;
-}
-
-function detectLiveQrCode(
-    video: HTMLVideoElement,
-    canvas: HTMLCanvasElement,
-    context: CanvasRenderingContext2D | null,
-): { data: string; bytes: Uint8Array } | undefined {
-    if (!context) return undefined;
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    context.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const image = context.getImageData(0, 0, canvas.width, canvas.height);
-    const detected = jsQR(image.data, image.width, image.height);
-    return detected
-        ? { data: detected.data, bytes: Uint8Array.from(detected.binaryData) }
-        : undefined;
+        },
+    });
 }
 
 function stopAfterScanError(video: HTMLVideoElement, scanError: unknown): void {
@@ -778,7 +687,8 @@ async function applyLivePairingMethod(): Promise<void> {
             width: 420,
         });
     }
-    if (!core.liveSyncDialog.open || !liveScanRunner || (liveScanLoopActive && syncStream !== null)) return;
+    if (!core.liveSyncDialog.open || !liveScanRunner
+        || (syncCamera.isScanning(true) && syncCamera.mediaStream !== null)) return;
     await startSyncCamera(undefined, core.liveSyncVideo, core.liveCameraSelect, core.liveCameraSelectWrap, true);
     liveScanRunner();
 }
@@ -3166,10 +3076,11 @@ async function openQrSync(): Promise<void> {
         ? new BarcodeDetectorConstructor({ formats: ["qr_code"] })
         : null;
     const scan = async (): Promise<void> => {
-        if (!scanLoopActive || !syncStream || core.syncVideo.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+        if (!syncCamera.isScanning(false) || !syncCamera.mediaStream
+            || core.syncVideo.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
         let rawValue: string | undefined;
         try {
-            rawValue = await detectQrCode(
+            rawValue = await syncCamera.detectQrCode(
                 core.syncVideo,
                 detector,
                 core.syncScanCanvas,
@@ -3230,10 +3141,11 @@ async function openLiveSync(): Promise<void> {
     }
     liveScanRunner = null;
     const scan = async (): Promise<void> => {
-        if (!liveScanLoopActive || !syncStream || core.liveSyncVideo.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+        if (!syncCamera.isScanning(true) || !syncCamera.mediaStream
+            || core.liveSyncVideo.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
         let detected: { data: string; bytes: Uint8Array } | undefined;
         try {
-            detected = detectLiveQrCode(
+            detected = syncCamera.detectLiveQrCode(
                 core.liveSyncVideo,
                 core.liveSyncScanCanvas,
                 core.liveSyncScanContext,
@@ -3242,7 +3154,7 @@ async function openLiveSync(): Promise<void> {
             stopAfterScanError(core.liveSyncVideo, scanError);
             return;
         }
-        if (!liveScanLoopActive || livePairingMethod !== "qr") return;
+        if (!syncCamera.isScanning(true) || livePairingMethod !== "qr") return;
         if (detected) {
             const now = Date.now();
             const scanKey = detected.bytes.join(",");
