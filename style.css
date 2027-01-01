@@ -1843,6 +1843,21 @@ select:focus {
 
 .server-sync-guest-form {
     grid-column: 3;
+    transition: opacity .18s ease;
+}
+
+.server-sync-guest-form[aria-disabled="true"] {
+    opacity: .48;
+}
+
+.server-sync-guest-controls {
+    display: grid;
+    gap: 16px;
+    min-width: 0;
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
 }
 
 .server-sync-actions:has(#server-sync-guest-form[hidden]) .server-sync-divider {
@@ -1855,18 +1870,24 @@ select:focus {
     justify-self: center;
 }
 
-.server-sync-actions:has(#server-sync-disconnect:not([hidden])):not(:has(#server-sync-code-wrap:not([hidden]))) .server-sync-invite-card,
-.server-sync-actions:has(#server-sync-disconnect:not([hidden])):not(:has(#server-sync-code-wrap:not([hidden]))) .server-sync-divider {
+.sync-dialog-content:has(#server-sync-disconnect:not([hidden])):not(:has(#server-sync-code-wrap:not([hidden]))) .server-sync-invite-card,
+.sync-dialog-content:has(#server-sync-disconnect:not([hidden])):not(:has(#server-sync-code-wrap:not([hidden]))) .server-sync-divider {
     display: none;
 }
 
+.server-sync-footer {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+}
+
 .server-sync-disconnect {
-    grid-column: 1 / -1;
-    justify-self: center;
+    align-self: flex-end;
     width: auto;
-    min-width: 184px;
-    min-height: 40px;
-    padding: 0 16px;
+    min-width: 0;
+    min-height: 38px;
+    padding: 0 12px;
 }
 
 .action-button.danger.server-sync-disconnect {
@@ -1883,7 +1904,9 @@ select:focus {
 }
 
 .server-sync-footnote {
-    max-width: 72ch;
+    width: 100%;
+    max-width: none;
+    margin: 0;
     font-size: 12px;
     line-height: 1.5;
 }
@@ -1893,6 +1916,10 @@ select:focus {
 }
 
 .server-sync-actions [hidden] {
+    display: none;
+}
+
+.server-sync-footer [hidden] {
     display: none;
 }
 
@@ -2509,10 +2536,6 @@ select:focus {
 
     .server-sync-divider span {
         grid-column: 2;
-    }
-
-    #server-sync-disconnect {
-        grid-column: auto;
     }
 
     .live-sync {

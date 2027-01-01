@@ -1047,11 +1047,18 @@ async function openLiveSync(): Promise<void> {
     await liveSyncDialog.open();
 }
 
+function setServerGuestControlsDisabled(disabled: boolean, hint: string): void {
+    core.serverSyncGuestControls.disabled = disabled;
+    core.serverSyncGuestForm.setAttribute("aria-disabled", String(disabled));
+    core.serverSyncGuestHint.textContent = hint;
+}
+
 function resetServerSyncUi(): void {
     core.serverSyncHostButton.hidden = false;
     core.serverSyncHostButton.disabled = false;
     core.serverSyncGuestForm.hidden = false;
     core.serverSyncCodeInput.disabled = false;
+    setServerGuestControlsDisabled(false, "Enter the code shared by your partner.");
     core.serverSyncCodeInput.value = "";
     updatePairingCodeSlots(core.serverSyncCodeInput);
     core.serverSyncPairingCode.value = "";
@@ -1066,7 +1073,13 @@ function setServerPairingCode(code: string): void {
     updatePairingCodeSlots(core.serverSyncPairingCode);
     core.serverSyncCodeWrap.hidden = !code;
     core.serverSyncHostButton.hidden = Boolean(code);
-    core.serverSyncGuestForm.hidden = Boolean(code);
+    core.serverSyncGuestForm.hidden = false;
+    setServerGuestControlsDisabled(
+        Boolean(code),
+        code
+            ? "An invite is active. Disconnect it before joining a different session."
+            : "Enter the code shared by your partner.",
+    );
     core.serverSyncDisconnectButton.hidden = !code;
 }
 
@@ -1101,7 +1114,7 @@ async function openServerSync(): Promise<void> {
 async function startServerSyncHost(): Promise<void> {
     if (!serverMediatedPairing) throw new Error("Server-mediated sync has not been initialised.");
     core.serverSyncHostButton.disabled = true;
-    core.serverSyncGuestForm.hidden = true;
+    setServerGuestControlsDisabled(true, "Creating your invite code...");
     try {
         await serverMediatedPairing.startHost();
     } catch (error) {
@@ -1118,6 +1131,7 @@ async function joinServerSyncGuest(code: string): Promise<void> {
     core.serverSyncHostButton.disabled = true;
     core.serverSyncGuestForm.hidden = true;
     core.serverSyncCodeInput.disabled = true;
+    setServerGuestControlsDisabled(true, "Connecting to the invite...");
     core.serverSyncDisconnectButton.hidden = false;
     try {
         await serverMediatedPairing.join(code);

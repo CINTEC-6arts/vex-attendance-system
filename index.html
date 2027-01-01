@@ -314,37 +314,41 @@
                             <span class="material-symbols-outlined" aria-hidden="true">login</span>
                             <div>
                                 <h3>Join with a code</h3>
-                                <p>Enter the code shared by your partner.</p>
+                                <p id="server-sync-guest-hint">Enter the code shared by your partner.</p>
                             </div>
                         </div>
-                        <label for="server-sync-code">Pairing code</label>
-                        <div class="server-sync-code-field">
-                            <div class="server-sync-code-slots" aria-hidden="true">
-                                <div class="server-sync-code-group">
-                                    <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
-                                    <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
-                                    <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                        <fieldset id="server-sync-guest-controls" class="server-sync-guest-controls">
+                            <label for="server-sync-code">Pairing code</label>
+                            <div class="server-sync-code-field">
+                                <div class="server-sync-code-slots" aria-hidden="true">
+                                    <div class="server-sync-code-group">
+                                        <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                        <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                        <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                    </div>
+                                    <span class="server-sync-code-separator">-</span>
+                                    <div class="server-sync-code-group">
+                                        <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                        <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                        <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                    </div>
                                 </div>
-                                <span class="server-sync-code-separator">-</span>
-                                <div class="server-sync-code-group">
-                                    <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
-                                    <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
-                                    <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
-                                </div>
+                                <input id="server-sync-code" class="server-sync-code-input" type="text" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false" required />
                             </div>
-                            <input id="server-sync-code" class="server-sync-code-input" type="text" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false" required />
-                        </div>
-                        <button class="action-button secondary server-sync-submit-button" type="submit">
-                            <span class="material-symbols-outlined" aria-hidden="true">link</span>
-                            Join session
-                        </button>
+                            <button class="action-button secondary server-sync-submit-button" type="submit">
+                                <span class="material-symbols-outlined" aria-hidden="true">link</span>
+                                Join session
+                            </button>
+                        </fieldset>
                     </form>
-                    <button id="server-sync-disconnect" class="action-button danger server-sync-disconnect" type="button" hidden>
+                </div>
+                <div class="server-sync-footer">
+                    <p class="status server-sync-footnote">Codes expire after 30 minutes. The server relays only WebRTC signalling; sync data travels over the WebRTC data channel.</p>
+                    <button id="server-sync-disconnect" class="action-button danger server-sync-disconnect" type="button" title="Disconnect live sync" hidden>
                         <span class="material-symbols-outlined" aria-hidden="true">link_off</span>
-                        Disconnect live sync
+                        Disconnect
                     </button>
                 </div>
-                <p class="status server-sync-footnote">Codes expire after 30 minutes. The server relays only WebRTC signalling; sync data travels over the WebRTC data channel.</p>
             </div>
         </dialog>
         <dialog id="live-sync-dialog" class="sync-dialog">
