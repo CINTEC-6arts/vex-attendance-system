@@ -3,6 +3,7 @@ import * as core from "#src/core";
 import * as app from "#src/app";
 import { BrowserSyncCamera } from "#src/sync/browserCamera";
 import { bindSyncUi } from "#src/sync/uiBindings";
+import { createLocalWebRtcSignal } from "#src/sync/webrtcNegotiation";
 import { BrowserLiveSessionStore, LiveSyncRole, type PersistedHostPeer } from "#src/sync/liveSessionStore";
 import { BrowserLiveRevisionStore } from "#src/sync/liveRevisionStore";
 import { unpackInspectionStatuses } from "#lib/inspectionSync";
@@ -33,7 +34,6 @@ import {
     decodeLiveSignalBytes,
     decodeLiveSignalPayload,
     decodeLiveSignalTokenBytes,
-    encodeLiveSignalPayload,
     type LiveSignalDescription,
 } from "#lib/liveSignal";
 import {
@@ -861,20 +861,6 @@ function stopLiveKeepAlive(): void {
         window.clearInterval(liveHostKeepAliveTimer);
         liveHostKeepAliveTimer = null;
     }
-}
-
-async function waitForIceGathering(peer: RTCPeerConnection): Promise<void> {
-    if (peer.iceGatheringState === "complete") return;
-    await new Promise<void>((resolve) => {
-        const timeout = window.setTimeout(() => resolve(), 2500);
-        const checkComplete = (): void => {
-            if (peer.iceGatheringState !== "complete") return;
-            window.clearTimeout(timeout);
-            peer.removeEventListener("icegatheringstatechange", checkComplete);
-            resolve();
-        };
-        peer.addEventListener("icegatheringstatechange", checkComplete);
-    });
 }
 
 function getLivePeerRole(peer: RTCPeerConnection): void {
@@ -1798,10 +1784,7 @@ async function createLiveHostOffer(): Promise<void> {
         }
     });
     try {
-        await peer.setLocalDescription(await peer.createOffer());
-        await waitForIceGathering(peer);
-        if (!peer.localDescription?.sdp) throw new Error("Live sync could not create an offer.");
-        const offerSignal = encodeLiveSignalPayload("offer", peer.localDescription.sdp);
+        const offerSignal = await createLocalWebRtcSignal(peer, "offer");
         core.liveHostOfferText.value = offerSignal;
         updateLivePairingPresentation();
         const connectedDevices = getOpenHostChannelCount();
@@ -2038,11 +2021,8 @@ async function joinLiveHostOffer(payload: LiveSignalDescription): Promise<void> 
     try {
         await peer.setRemoteDescription({ type: payload.type, sdp: payload.sdp });
         if (clientPeer !== peer) return;
-        await peer.setLocalDescription(await peer.createAnswer());
-        await waitForIceGathering(peer);
+        const answerSignal = await createLocalWebRtcSignal(peer, "answer");
         if (clientPeer !== peer) return;
-        if (!peer.localDescription?.sdp) throw new Error("Live sync could not create an answer.");
-        const answerSignal = encodeLiveSignalPayload("answer", peer.localDescription.sdp);
         core.liveClientAnswerText.value = answerSignal;
         updateLivePairingPresentation();
         core.liveSyncMessage.textContent = livePairingMethod === "qr"
