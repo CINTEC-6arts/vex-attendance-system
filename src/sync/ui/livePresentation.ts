@@ -15,6 +15,7 @@ export type LiveSyncPresentationDependencies = {
     stopCamera(): void;
     renderHostPeers(): void;
     liveSyncStatus: HTMLElement;
+    liveSyncMessage: HTMLElement;
     livePairingMethod: HTMLElement;
     liveHostOfferText: HTMLTextAreaElement;
     liveClientAnswerText: HTMLTextAreaElement;
@@ -32,7 +33,6 @@ export type LiveSyncPresentationDependencies = {
     hostButton: HTMLButtonElement;
     joinButton: HTMLButtonElement;
     disconnectButton: HTMLButtonElement;
-    liveSyncMessage: HTMLElement;
     liveHostAnswerText: HTMLTextAreaElement;
     liveClientOfferText: HTMLTextAreaElement;
     liveHostPeerDialog: HTMLDialogElement;

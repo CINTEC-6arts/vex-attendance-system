@@ -29,6 +29,11 @@ import { createLivePeerConnectionHandler } from "#src/sync/live/shared/peerConne
 import { createDeferredSnapshotValidator } from "#src/sync/live/shared/deferredSnapshotValidation";
 import { createDeferredStatus } from "#src/sync/live/shared/deferredStatus";
 import { createLocalLivePeerState } from "#src/sync/live/shared/peerState";
+import { createLiveDeviceIdentity, describeLivePeer } from "#src/sync/live/shared/deviceIdentity";
+import { createLiveSnapshotBroadcaster } from "#src/sync/live/shared/snapshotBroadcast";
+import { createIntentionalChannelCloser } from "#src/sync/live/shared/intentionalChannel";
+import { createLiveSignalClipboard } from "#src/sync/ui/liveSignalClipboard";
+import { createLiveSyncActions } from "#src/sync/ui/liveSyncActions";
 import { createSyncCameraFlow } from "#src/sync/ui/cameraFlow";
 import { createLiveSyncPresentation } from "#src/sync/ui/livePresentation";
 import { createLiveQrScanner } from "#src/sync/ui/liveQrScanner";
@@ -56,7 +61,7 @@ import {
     bindIncomingWebRtcDataChannel,
     bindWebRtcPeerState,
 } from "#src/sync/live/shared/webrtcTransport";
-import { BrowserLiveSessionStore, LiveSyncRole, type PersistedHostPeer } from "#src/sync/live/shared/sessionStore";
+import { BrowserLiveSessionStore, LiveSyncRole } from "#src/sync/live/shared/sessionStore";
 import { BrowserLiveRevisionStore } from "#src/sync/live/shared/revisionStore";
 import { unpackInspectionStatuses } from "#lib/inspectionSync";
 import {
@@ -75,7 +80,6 @@ import {
     type LivePeerSyncState,
 } from "#lib/liveSyncState";
 import {
-    liveDeviceNamePrefix,
     liveSnapshotPrefix,
     liveSyncStatePrefix,
 } from "#lib/liveSyncMessage";
@@ -206,6 +210,17 @@ type LivePairingMethod = "qr" | "manual";
 const persistedHostPeers = liveSessionStore.peers;
 let liveRole: LiveSyncRole | null = liveSessionStore.session?.role || null;
 let livePairingMethod: LivePairingMethod = "qr";
+const liveChannelCloser = createIntentionalChannelCloser();
+const liveDeviceIdentity = createLiveDeviceIdentity({
+    hostState,
+    clientState,
+    sessionStore: liveSessionStore,
+    getRole: () => liveRole,
+    getDeviceName: () => core.state.deviceName,
+    showError: (nameError) => core.showErrorPopup(
+        nameError instanceof Error ? nameError.message : String(nameError),
+    ),
+});
 const liveQrScanner = createLiveQrScanner({
     camera: syncCamera,
     video: core.liveSyncVideo,
@@ -278,6 +293,7 @@ const livePresentation = createLiveSyncPresentation({
     stopCamera: stopSyncCamera,
     renderHostPeers: renderLiveHostPeers,
     liveSyncStatus: core.liveSyncStatus,
+    liveSyncMessage: core.liveSyncMessage,
     livePairingMethod: core.livePairingMethod,
     liveHostOfferText: core.liveHostOfferText,
     liveClientAnswerText: core.liveClientAnswerText,
@@ -295,7 +311,6 @@ const livePresentation = createLiveSyncPresentation({
     hostButton: core.hostWebRTCButton,
     joinButton: core.joinWebRTCButton,
     disconnectButton: core.disconnectWebRTCButton,
-    liveSyncMessage: core.liveSyncMessage,
     liveHostAnswerText: core.liveHostAnswerText,
     liveClientOfferText: core.liveClientOfferText,
     liveHostPeerDialog: core.liveHostPeerDialog,
@@ -307,6 +322,52 @@ const livePresentation = createLiveSyncPresentation({
     liveSyncIndicator: core.liveSyncIndicator,
     liveSyncDeviceCount: core.liveSyncDeviceCount,
     liveDeferredSyncStatus: core.liveDeferredSyncStatus,
+});
+const liveSignalClipboard = createLiveSignalClipboard({
+    canWriteClipboard: () => Boolean(navigator.clipboard?.writeText),
+    writeClipboard: (value) => navigator.clipboard.writeText(value),
+    setMessage: (message) => {
+        core.liveSyncMessage.textContent = message;
+    },
+    showError: (message) => core.showErrorPopup(message),
+});
+const liveSyncActions = createLiveSyncActions({
+    hostState,
+    clientState,
+    getRole: () => liveRole,
+    setRole: (role) => {
+        liveRole = role;
+    },
+    getPairingMethod: () => livePairingMethod,
+    setPairingMethod: (method) => {
+        livePairingMethod = method;
+    },
+    persistSession: liveDeviceIdentity.persistSession,
+    createHostOffer: createLiveHostOffer,
+    applyPairingMethod: applyLivePairingMethod,
+    updatePairingPresentation: updateLivePairingPresentation,
+    resetFailedJoin: resetFailedLiveJoin,
+    setStatus: setLiveSyncStatus,
+    setMessage: (message) => {
+        core.liveSyncMessage.textContent = message;
+    },
+    prepareJoinUi: () => {
+        core.hostWebRTCButton.disabled = true;
+        core.joinWebRTCButton.disabled = true;
+        core.disconnectWebRTCButton.disabled = false;
+        core.regenerateLiveQrButton.hidden = true;
+    },
+    setDeviceName: (name) => core.setDeviceName(name),
+    sendClientDeviceName: liveDeviceIdentity.sendClientDeviceName,
+    sendHostDeviceName: liveDeviceIdentity.sendHostDeviceName,
+    showHostPeers: () => {
+        renderLiveHostPeers();
+        if (!core.liveHostPeerDialog.open) core.liveHostPeerDialog.showModal();
+    },
+    describeHost: (deviceId, deviceName) =>
+        describeLivePeer("Host", deviceId, deviceName || undefined),
+    showClientNotice: (message) => showLiveSyncNotice(message, "info", "lan"),
+    showError: (message) => core.showErrorPopup(message),
 });
 const deferredStatus = createDeferredStatus({
     hostState,
@@ -335,8 +396,8 @@ const hostPeerManagement = createHostPeerManagement({
     state: hostState,
     persistedPeers: persistedHostPeers,
     isHost: () => liveRole === LiveSyncRole.HOST,
-    rememberPeer: rememberHostPeer,
-    persistSession: persistLiveSession,
+    rememberPeer: liveDeviceIdentity.rememberHostPeer,
+    persistSession: liveDeviceIdentity.persistSession,
     describePeer: describeLivePeer,
     confirmDisconnect: (message) => core.confirmPopup(
         message,
@@ -359,7 +420,7 @@ const livePeerConnectionHandler = createLivePeerConnectionHandler({
     getRole: () => liveRole,
     getClientDeviceCount: () => clientState.deviceCount,
     getCurrentClientChannel,
-    isIntentionallyClosed: (channel) => intentionallyClosedLiveChannels.has(channel),
+    isIntentionallyClosed: liveChannelCloser.isIntentionallyClosed,
     getOpenHostChannelCount,
     broadcastDeviceCount: broadcastLiveDeviceCount,
     setStatus: setLiveSyncStatus,
@@ -433,14 +494,13 @@ const liveSessionLifecycle = createLiveSessionLifecycle({
     },
     stopCamera: stopSyncCamera,
     stopKeepAlive: liveSyncKeepAlive.stop,
-    closeChannel: closeLiveChannelIntentionally,
-    persistSession: persistLiveSession,
+    closeChannel: liveChannelCloser.close,
+    persistSession: liveDeviceIdentity.persistSession,
     clearSession: () => liveSessionStore.clear(),
     setDeferredStatus: setDeferredSyncStatus,
     resetFailedJoinUi: resetFailedLiveJoinUi,
     resetDisconnectedUi: resetDisconnectedLiveSyncUi,
 });
-const intentionallyClosedLiveChannels = new WeakSet<RTCDataChannel>();
 const liveSnapshotQueue = createLiveSnapshotQueue({
     receiveSnapshot: receiveLiveSnapshot,
     showError: (syncError) => core.showErrorPopup(
@@ -457,8 +517,8 @@ const liveSyncAuthentication = createLiveSyncAuthentication({
         proofKey: core.state.liveSyncProofKey,
         proofRequired: core.state.liveSyncProofRequired,
     }),
-    rememberHostPeer,
-    persistSession: persistLiveSession,
+    rememberHostPeer: liveDeviceIdentity.rememberHostPeer,
+    persistSession: liveDeviceIdentity.persistSession,
     renderHostPeers: renderLiveHostPeers,
     syncHostPeer: syncLiveHostPeer,
     syncClientPeer: syncLiveClientPeer,
@@ -485,7 +545,7 @@ const clientPeerSynchronizer = createClientPeerSynchronizer({
     getAccessLevel: () => core.state.accessLevel,
     createAndSendDeferredSnapshot: deferredSync.createAndSendSnapshot,
     addSnapshotMetadata: liveSnapshotMetadataAppender.add,
-    sendDeviceName: sendClientDeviceName,
+    sendDeviceName: liveDeviceIdentity.sendClientDeviceName,
 });
 const liveSnapshotReceiver = createLiveSnapshotReceiver({
     hostState,
@@ -516,6 +576,13 @@ const syncPayloadRouter = createSyncPayloadRouter({
     applySnapshotPayload: (raw, liveInitial, live, isCurrent) =>
         syncPayloadApplier.apply(raw, liveInitial, live, isCurrent),
 });
+const liveSnapshotBroadcaster = createLiveSnapshotBroadcaster({
+    hostState,
+    getRole: () => liveRole,
+    isApplyingSnapshot: () => core.syncRuntime.liveApplyingSnapshot,
+    syncHostPeer: syncLiveHostPeer,
+    syncClientPeer: syncLiveClientPeer,
+});
 const hostMessageDependencies: HostLiveSyncMessageDependencies = {
     state: hostState,
     persistedPeers: persistedHostPeers,
@@ -527,10 +594,10 @@ const hostMessageDependencies: HostLiveSyncMessageDependencies = {
     handleAuthMessage: liveSyncAuthentication.handleHostAuthMessage,
     syncPeer: syncLiveHostPeer,
     parsePeerSyncState: parseLivePeerSyncState,
-    rememberPeer: (deviceId, deviceName) => rememberHostPeer(deviceId, deviceName),
-    persistSession: persistLiveSession,
+    rememberPeer: (deviceId, deviceName) => liveDeviceIdentity.rememberHostPeer(deviceId, deviceName),
+    persistSession: liveDeviceIdentity.persistSession,
     renderPeers: renderLiveHostPeers,
-    sendDeviceName: sendHostDeviceName,
+    sendDeviceName: liveDeviceIdentity.sendHostDeviceName,
     describePeer: (deviceId, deviceName) => describeLivePeer("Client", deviceId, deviceName),
     showNotice: showLiveSyncNotice,
     recordKeepAlive: recordHostKeepAlive,
@@ -545,9 +612,9 @@ const clientMessageDependencies: ClientLiveSyncMessageDependencies = {
     state: clientState,
     handleAuthMessage: liveSyncAuthentication.handleClientAuthMessage,
     syncPeer: syncLiveClientPeer,
-    sendDeviceName: sendClientDeviceName,
+    sendDeviceName: liveDeviceIdentity.sendClientDeviceName,
     applyRemotePermissiveDowngrade: () => app.applyRemotePermissiveDowngrade(),
-    persistSession: persistLiveSession,
+    persistSession: liveDeviceIdentity.persistSession,
     setStatus: setLiveSyncStatus,
     setIndicator: setLiveSyncIndicator,
     showNotice: showLiveSyncNotice,
@@ -573,7 +640,7 @@ const hostChannelDependencies: HostLiveSyncChannelDependencies = {
     createOffer: createLiveHostOffer,
     clearKeepAliveState: clearHostKeepAliveState,
     renderPeers: renderLiveHostPeers,
-    isIntentionallyClosed: (channel) => intentionallyClosedLiveChannels.has(channel),
+    isIntentionallyClosed: liveChannelCloser.isIntentionallyClosed,
     describeClient: (deviceId, deviceName) => describeLivePeer("Client", deviceId, deviceName),
     showNotice: showLiveSyncNotice,
     showError: (error) => core.showErrorPopup(error instanceof Error ? error.message : String(error)),
@@ -586,7 +653,7 @@ const clientChannelDependencies: ClientLiveSyncChannelDependencies = {
     startKeepAlive: startLiveKeepAlive,
     stopKeepAlive: stopLiveKeepAlive,
     broadcastSnapshot: broadcastLiveSnapshot,
-    isIntentionallyClosed: (channel) => intentionallyClosedLiveChannels.has(channel),
+    isIntentionallyClosed: liveChannelCloser.isIntentionallyClosed,
     describeHost: (deviceId, deviceName) => describeLivePeer("Host", deviceId, deviceName),
     showNotice: showLiveSyncNotice,
     showError: (error) => core.showErrorPopup(error instanceof Error ? error.message : String(error)),
@@ -595,7 +662,7 @@ const hostOrchestrationDependencies: HostLiveSyncOrchestrationDependencies = {
     state: hostState,
     setRole: (role) => { liveRole = role; },
     resetClientIdentity: () => { clientState.hostDeviceId = null; },
-    persistSession: persistLiveSession,
+    persistSession: liveDeviceIdentity.persistSession,
     setIndicator: setLiveSyncIndicator,
     prepareOfferUi: () => {
         core.liveHostOfferText.value = "";
@@ -640,7 +707,7 @@ const hostOrchestrationDependencies: HostLiveSyncOrchestrationDependencies = {
 const clientOrchestrationDependencies: ClientLiveSyncOrchestrationDependencies = {
     state: clientState,
     setRole: (role) => { liveRole = role; },
-    persistSession: persistLiveSession,
+    persistSession: liveDeviceIdentity.persistSession,
     prepareJoinUi: () => {
         core.liveClientOfferText.value = "";
         core.liveClientAnswerText.value = "";
@@ -720,11 +787,6 @@ function closeLiveSyncDialog(): void {
     syncCameraFlow.closeLiveDialog();
 }
 
-function closeLiveChannelIntentionally(channel: RTCDataChannel): void {
-    intentionallyClosedLiveChannels.add(channel);
-    if (channel.readyState !== "closed") channel.close();
-}
-
 function disconnectLiveSync(): void {
     liveSessionLifecycle.disconnect();
 }
@@ -798,45 +860,6 @@ function getCurrentClientChannel(): RTCDataChannel | null {
     return clientState.channel;
 }
 
-function sendClientDeviceName(channel: RTCDataChannel, allowUpdate: boolean = false): void {
-    if (channel !== clientState.channel || channel.readyState !== "open"
-        || (clientState.deviceNameSent && !allowUpdate)) return;
-    try {
-        channel.send(liveDeviceNamePrefix + core.state.deviceName);
-        clientState.deviceNameSent = true;
-    } catch (nameError) {
-        core.showErrorPopup(nameError instanceof Error ? nameError.message : String(nameError));
-    }
-}
-
-function sendHostDeviceName(session: string, channel: RTCDataChannel): void {
-    if (hostState.channels.get(session) !== channel || channel.readyState !== "open") return;
-    try {
-        channel.send(liveDeviceNamePrefix + core.state.deviceName);
-    } catch (nameError) {
-        core.showErrorPopup(nameError instanceof Error ? nameError.message : String(nameError));
-    }
-}
-
-function persistLiveSession(): void {
-    liveSessionStore.persist(liveRole, clientState.hostDeviceId);
-}
-
-function rememberHostPeer(deviceId: string, deviceName?: string): PersistedHostPeer {
-    const peer = liveSessionStore.rememberPeer(deviceId, deviceName);
-    persistLiveSession();
-    return peer;
-}
-
-function describeLivePeer(
-    role: "Host" | "Client",
-    deviceId: string | null | undefined,
-    deviceName?: string | null,
-): string {
-    const identifier = deviceId ? deviceId.slice(-8) : "ID unavailable";
-    return `${deviceName?.trim() || role} (${identifier})`;
-}
-
 function renderLiveHostPeers(): void {
     hostPeerManagement.renderPeers();
 }
@@ -882,12 +905,7 @@ function syncLiveClientPeer(): Promise<void> {
 }
 
 async function broadcastLiveSnapshot(): Promise<void> {
-    if (core.syncRuntime.liveApplyingSnapshot || liveRole === null) return;
-    if (liveRole === LiveSyncRole.HOST) {
-        await Promise.all([...hostState.channels.keys()].map((session) => syncLiveHostPeer(session)));
-    } else {
-        await syncLiveClientPeer();
-    }
+    return liveSnapshotBroadcaster.broadcast();
 }
 
 async function receiveLiveSnapshot(
@@ -942,26 +960,6 @@ async function handleManualLiveSignal(raw: string, expectedRole: LiveSyncRole): 
     return liveSignalHandler.handleManual(raw, expectedRole);
 }
 
-async function copyLiveSignal(textArea: HTMLTextAreaElement, signalName: string): Promise<void> {
-    if (!navigator.clipboard?.writeText) {
-        textArea.focus();
-        textArea.select();
-        core.showErrorPopup(`Clipboard access is unavailable. The ${signalName} is selected; copy it manually.`);
-        return;
-    }
-    try {
-        await navigator.clipboard.writeText(textArea.value);
-        core.liveSyncMessage.textContent = `${signalName} copied. Paste it on the other device.`;
-    } catch (copyError) {
-        textArea.focus();
-        textArea.select();
-        core.showErrorPopup(
-            `Could not copy the ${signalName}. The text is selected so you can copy it manually. ${copyError instanceof Error ? copyError.message : String(copyError)
-            }`,
-        );
-    }
-}
-
 async function applyLiveSnapshot(
     raw: string,
     showChanges: boolean = true,
@@ -989,71 +987,17 @@ async function openLiveSync(): Promise<void> {
 }
 
 bindSyncUi({
-    host: () => createLiveHostOffer().catch((liveError) => {
-        setLiveSyncStatus("Live sync could not start");
-        core.showErrorPopup(liveError instanceof Error ? liveError.message : String(liveError));
-    }),
-    join: () => {
-        liveRole = LiveSyncRole.CLIENT;
-        persistLiveSession();
-        core.hostWebRTCButton.disabled = true;
-        core.joinWebRTCButton.disabled = true;
-        core.disconnectWebRTCButton.disabled = false;
-        core.regenerateLiveQrButton.hidden = true;
-        updateLivePairingPresentation();
-        if (livePairingMethod === "manual") {
-            setLiveSyncStatus("Paste the host's WebRTC offer");
-            core.liveSyncMessage.textContent = "Paste the host's offer below.";
-            return;
-        }
-        setLiveSyncStatus("Scan a host live-sync QR code");
-        core.liveSyncMessage.textContent = "Scanning for a host live-sync offer.";
-        return applyLivePairingMethod().catch((liveError) => {
-            resetFailedLiveJoin();
-            throw liveError;
-        });
-    },
-    pairingMethodChanged: async (method) => {
-        livePairingMethod = method;
-        await applyLivePairingMethod();
-    },
+    host: liveSyncActions.host,
+    join: liveSyncActions.join,
+    pairingMethodChanged: liveSyncActions.pairingMethodChanged,
     submitClientOffer: (signal) => handleManualLiveSignal(signal, LiveSyncRole.CLIENT),
     submitHostAnswer: (signal) => handleManualLiveSignal(signal, LiveSyncRole.HOST),
-    copyHostOffer: () => copyLiveSignal(core.liveHostOfferText, "offer"),
+    copyHostOffer: () => liveSignalClipboard.copy(core.liveHostOfferText, "offer"),
     generateManualOffer: () => createLiveHostOffer(),
-    copyClientAnswer: () => copyLiveSignal(core.liveClientAnswerText, "answer"),
-    deviceNameChanged: (name) => {
-        if (!core.setDeviceName(name)) return;
-        const channel = clientState.channel;
-        if (liveRole === LiveSyncRole.CLIENT) {
-            if (clientState.deviceNameSent && channel?.readyState === "open") {
-                sendClientDeviceName(channel, true);
-            }
-            return;
-        }
-        if (liveRole === LiveSyncRole.HOST) {
-            hostState.peerNamesAnnounced.forEach((session) => {
-                const hostChannel = hostState.channels.get(session);
-                if (hostChannel) sendHostDeviceName(session, hostChannel);
-            });
-        }
-    },
+    copyClientAnswer: () => liveSignalClipboard.copy(core.liveClientAnswerText, "answer"),
+    deviceNameChanged: liveSyncActions.deviceNameChanged,
     disconnect: disconnectLiveSync,
-    liveIndicatorClicked: () => {
-        if (liveRole === LiveSyncRole.HOST) {
-            renderLiveHostPeers();
-            if (!core.liveHostPeerDialog.open) core.liveHostPeerDialog.showModal();
-        } else if (liveRole === LiveSyncRole.CLIENT) {
-            const hostDeviceId = clientState.hostSyncState?.deviceId || clientState.hostDeviceId;
-            showLiveSyncNotice(
-                hostDeviceId
-                    ? `Connected to ${describeLivePeer("Host", hostDeviceId, clientState.hostDeviceName)}.`
-                    : "This device is connected to its live-sync host.",
-                "info",
-                "lan",
-            );
-        }
-    },
+    liveIndicatorClicked: liveSyncActions.liveIndicatorClicked,
     peerAction: (action, session) => action === "kick"
         ? kickLiveHostPeer(session)
         : downgradeLiveHostPeer(session),
