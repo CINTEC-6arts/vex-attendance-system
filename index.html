@@ -286,7 +286,24 @@
                         </button>
                         <section id="server-sync-code-wrap" class="server-sync-code-output" hidden>
                             <label for="server-sync-pairing-code">Your pairing code</label>
-                            <input id="server-sync-pairing-code" type="text" readonly autocomplete="off" />
+                            <div class="server-sync-code-field">
+                                <div class="server-sync-code-slots" aria-hidden="true">
+                                    <div class="server-sync-code-group">
+                                        <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                        <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                        <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                        <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                    </div>
+                                    <span class="server-sync-code-separator">-</span>
+                                    <div class="server-sync-code-group">
+                                        <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                        <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                        <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                        <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                    </div>
+                                </div>
+                                <input id="server-sync-pairing-code" class="server-sync-code-input" type="text" readonly autocomplete="off" />
+                            </div>
                             <button id="copy-server-sync-code" class="action-button secondary server-sync-submit-button" type="button">
                                 <span class="material-symbols-outlined" aria-hidden="true">content_copy</span>
                                 Copy invite code
@@ -303,7 +320,24 @@
                             </div>
                         </div>
                         <label for="server-sync-code">Pairing code</label>
-                        <input id="server-sync-code" type="text" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Enter pairing code" required />
+                        <div class="server-sync-code-field">
+                            <div class="server-sync-code-slots" aria-hidden="true">
+                                <div class="server-sync-code-group">
+                                    <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                    <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                    <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                    <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                </div>
+                                <span class="server-sync-code-separator">-</span>
+                                <div class="server-sync-code-group">
+                                    <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                    <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                    <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                    <span class="server-sync-code-slot" data-filled="false" data-current="false"></span>
+                                </div>
+                            </div>
+                            <input id="server-sync-code" class="server-sync-code-input" type="text" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false" required />
+                        </div>
                         <button class="action-button secondary server-sync-submit-button" type="submit">
                             <span class="material-symbols-outlined" aria-hidden="true">link</span>
                             Join session

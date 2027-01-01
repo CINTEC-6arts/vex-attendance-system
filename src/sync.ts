@@ -38,6 +38,7 @@ import { createSyncCameraFlow } from "#src/sync/ui/cameraFlow";
 import { createLiveSyncPresentation } from "#src/sync/ui/livePresentation";
 import { createLiveQrScanner } from "#src/sync/ui/liveQrScanner";
 import { createLiveSyncDialog } from "#src/sync/ui/liveSyncDialog";
+import { updatePairingCodeSlots } from "#src/sync/ui/pairingCodeSlots";
 import { createPeerSnapshotFactory } from "#src/sync/live/shared/peerSnapshot";
 import { createServerMediatedPairing } from "#src/sync/live/serverMediatedPairing";
 import { createSnapshotMetadataAppender } from "#src/sync/live/shared/snapshotMetadata";
@@ -1052,7 +1053,9 @@ function resetServerSyncUi(): void {
     core.serverSyncGuestForm.hidden = false;
     core.serverSyncCodeInput.disabled = false;
     core.serverSyncCodeInput.value = "";
+    updatePairingCodeSlots(core.serverSyncCodeInput);
     core.serverSyncPairingCode.value = "";
+    updatePairingCodeSlots(core.serverSyncPairingCode);
     core.serverSyncCodeWrap.hidden = true;
     core.serverSyncDisconnectButton.hidden = true;
     core.serverSyncStatus.textContent = "Choose whether this device is hosting or joining.";
@@ -1060,6 +1063,7 @@ function resetServerSyncUi(): void {
 
 function setServerPairingCode(code: string): void {
     core.serverSyncPairingCode.value = code;
+    updatePairingCodeSlots(core.serverSyncPairingCode);
     core.serverSyncCodeWrap.hidden = !code;
     core.serverSyncHostButton.hidden = Boolean(code);
     core.serverSyncGuestForm.hidden = Boolean(code);

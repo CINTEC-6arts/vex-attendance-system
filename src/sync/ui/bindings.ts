@@ -1,4 +1,5 @@
 import * as core from "#src/core";
+import { bindPairingCodeSlots } from "#src/sync/ui/pairingCodeSlots";
 
 export interface SyncUiActions {
     host(): void | Promise<void>;
@@ -87,6 +88,7 @@ export function bindSyncUi(actions: SyncUiActions): void {
     core.chooseLiveSyncButton.addEventListener("click", () => run(actions.chooseLiveSync));
     core.chooseServerSyncButton.addEventListener("click", () => run(actions.chooseServerSync));
     core.serverSyncHostButton.addEventListener("click", () => run(actions.startServerHost));
+    bindPairingCodeSlots(core.serverSyncCodeInput);
     core.serverSyncGuestForm.addEventListener("submit", (event) => {
         event.preventDefault();
         run(() => actions.joinServerGuest(core.serverSyncCodeInput.value));
