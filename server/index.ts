@@ -15,7 +15,7 @@ import {
     styleError,
     styleHighlight,
     styleURL,
-} from "#server/logger";
+} from "#server/log";
 import {
     ServerMediatedRelaySession,
     ServerProtocolError,

@@ -1,6 +1,6 @@
 import { bin, install, Tunnel } from "cloudflared";
 import { validateTunnelUrl } from "#lib/serverMediatedProtocol";
-import { log } from "#server/logger";
+import { log } from "#server/log";
 
 export type QuickTunnel = {
     url: string;
