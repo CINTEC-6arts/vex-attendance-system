@@ -10,13 +10,19 @@ import {
     decodePackedStatuses,
     inspectionStatusCodes,
 } from "#src/sync/snapshotData";
-import { createLiveSyncProof, verifyLiveSyncProof } from "#lib/liveSyncAuth";
+import {
+    createLiveSyncProof,
+    parseLiveAuthMessage as parseLiveAuthMessageJson,
+    verifyLiveSyncProof,
+    type LiveAuthMessage,
+} from "#lib/liveSyncAuth";
 import { createPermissiveLiveSnapshot } from "#lib/liveSyncPayload";
 import { isRemovedStudentIndices, isSyncDevice, isSyncNotes } from "#lib/syncTypes";
 import {
     compareLiveSyncRevisions,
     decodeLiveSyncRevisions,
     encodeLiveSyncRevisions,
+    isLiveSyncMetadata,
     type LiveSyncMetadata,
     type LiveSyncRevision,
     type LiveSyncStatusRevisions,
@@ -353,7 +359,7 @@ function backToSyncMethods(fromQr: boolean): void {
 
 function getSnapshotRevisions(payload: core.ParsedSyncPayload): LiveSyncStatusRevisions {
     if ((payload.m !== "permissive" && payload.m !== "confidential")
-        || !isLiveSyncMetadata(payload.live, payload.m)) {
+        || !isLiveSyncMetadata(payload.live, getLiveRevisionLengths(payload.m))) {
         throw new Error("The live sync snapshot does not contain valid revisions.");
     }
     return decodeLiveSyncRevisions(payload.live.revisions, {
@@ -361,6 +367,19 @@ function getSnapshotRevisions(payload: core.ParsedSyncPayload): LiveSyncStatusRe
         inspection: core.getEventInspectionTeams().length,
         removedStudents: payload.m === "confidential" ? core.state.records.length : 0,
     });
+}
+
+function getLiveRevisionLengths(accessLevel: core.AccessLevel): {
+    attendance: number;
+    inspection: number;
+    removedStudents: number;
+} {
+    const confidential = accessLevel === "confidential";
+    return {
+        attendance: confidential ? core.state.records.length : 0,
+        inspection: core.getEventInspectionTeams().length,
+        removedStudents: confidential ? core.state.records.length : 0,
+    };
 }
 
 function applyRevisionAwareInspectionStatuses(
@@ -1192,78 +1211,8 @@ async function handleDeferredQueueStatus(raw: string): Promise<void> {
     await refreshDeferredSyncStatus(status.eventId);
 }
 
-function isLiveSyncRevisionEntries(
-    value: unknown,
-    itemCount: number,
-    deviceCount: number,
-): value is LiveSyncMetadata["revisions"]["attendance"] {
-    if (!Array.isArray(value)) return false;
-    const seen = new Set<number>();
-    return value.every((entry) => {
-        if (!Array.isArray(entry) || entry.length !== 3) return false;
-        const [index, counter, deviceIndex] = entry;
-        if (!Number.isSafeInteger(index) || index < 0 || index >= itemCount
-            || !Number.isSafeInteger(counter) || counter < 0
-            || !Number.isSafeInteger(deviceIndex) || deviceIndex < 0 || deviceIndex >= deviceCount
-            || seen.has(index)) return false;
-        seen.add(index);
-        return true;
-    });
-}
-
-function isLiveSyncMetadata(value: unknown, accessLevel: core.AccessLevel): value is LiveSyncMetadata {
-    if (!value || typeof value !== "object") return false;
-    const metadata = value as Partial<LiveSyncMetadata>;
-    const revisions = metadata.revisions;
-    if (!Number.isSafeInteger(metadata.sequence) || (metadata.sequence as number) < 1
-        || !revisions || typeof revisions !== "object"
-        || typeof revisions.defaultDeviceId !== "string"
-        || !revisions.defaultDeviceId
-        || revisions.defaultDeviceId.length > 128
-        || !Array.isArray(revisions.devices)
-        || !revisions.devices.every((deviceId) =>
-            typeof deviceId === "string" && deviceId.length > 0 && deviceId.length <= 128
-        )) return false;
-    const attendanceCount = accessLevel === "confidential" ? core.state.records.length : 0;
-    const removedStudentCount = accessLevel === "confidential" ? core.state.records.length : 0;
-    return isLiveSyncRevisionEntries(revisions.attendance, attendanceCount, revisions.devices.length)
-        && isLiveSyncRevisionEntries(
-            revisions.inspection,
-            core.getEventInspectionTeams().length,
-            revisions.devices.length,
-        )
-        && isLiveSyncRevisionEntries(revisions.removedStudents, removedStudentCount, revisions.devices.length);
-}
-
-type LiveAuthMessage = {
-    eventId: string;
-    sessionId: string;
-    challenge: string;
-    proof?: string;
-};
-
 function parseLiveAuthMessage(raw: string, prefix: string): LiveAuthMessage {
-    let value: unknown;
-    try {
-        value = JSON.parse(raw.slice(prefix.length));
-    } catch {
-        throw new Error("The connected device sent invalid authentication data.");
-    }
-    if (!value || typeof value !== "object") {
-        throw new Error("The connected device sent invalid authentication data.");
-    }
-    const message = value as Partial<LiveAuthMessage>;
-    if (typeof message.eventId !== "string"
-        || message.eventId.length > 128
-        || typeof message.sessionId !== "string"
-        || message.sessionId.length > 128
-        || typeof message.challenge !== "string"
-        || !/^[A-Za-z0-9_-]{32}$/.test(message.challenge)
-        || (message.proof !== undefined
-            && (typeof message.proof !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(message.proof)))) {
-        throw new Error("The connected device sent invalid authentication data.");
-    }
-    return message as LiveAuthMessage;
+    return parseLiveAuthMessageJson(raw.slice(prefix.length));
 }
 
 function createLiveAuthChallenge(eventId: string, sessionId: string): LiveAuthMessage {
@@ -1517,7 +1466,7 @@ async function receiveLiveSnapshot(
         const peerState = remoteState || clientHostSyncState;
         if (!peerState || !payload.e || payload.e !== core.state.eventId) return;
         if ((payload.m !== "permissive" && payload.m !== "confidential")
-            || !isLiveSyncMetadata(payload.live, payload.m)) {
+            || !isLiveSyncMetadata(payload.live, getLiveRevisionLengths(payload.m))) {
             throw new Error("The connected device sent invalid live-sync revisions.");
         }
         const sequence = payload.live.sequence;
@@ -1630,7 +1579,7 @@ async function reconcileDeferredLiveSyncNow(eventId: string): Promise<void> {
                     || !payload.d
                     || payload.d.id !== envelope.senderDeviceId
                     || payload.d.role !== "device"
-                    || !isLiveSyncMetadata(payload.live, "confidential")
+                    || !isLiveSyncMetadata(payload.live, getLiveRevisionLengths("confidential"))
                     || payload.live.sequence !== envelope.sequence) {
                     throw new Error("The encrypted update metadata does not match its snapshot.");
                 }

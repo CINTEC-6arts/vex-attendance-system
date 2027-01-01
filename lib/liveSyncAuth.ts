@@ -1,5 +1,36 @@
 const proofInfo = new TextEncoder().encode("vex-attendance-live-sync-confidential-v1");
 
+export type LiveAuthMessage = {
+    eventId: string;
+    sessionId: string;
+    challenge: string;
+    proof?: string;
+};
+
+export function parseLiveAuthMessage(raw: string): LiveAuthMessage {
+    let value: unknown;
+    try {
+        value = JSON.parse(raw);
+    } catch {
+        throw new Error("The connected device sent invalid authentication data.");
+    }
+    if (!value || typeof value !== "object") {
+        throw new Error("The connected device sent invalid authentication data.");
+    }
+    const message = value as Partial<LiveAuthMessage>;
+    if (typeof message.eventId !== "string"
+        || message.eventId.length > 128
+        || typeof message.sessionId !== "string"
+        || message.sessionId.length > 128
+        || typeof message.challenge !== "string"
+        || !/^[A-Za-z0-9_-]{32}$/.test(message.challenge)
+        || (message.proof !== undefined
+            && (typeof message.proof !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(message.proof)))) {
+        throw new Error("The connected device sent invalid authentication data.");
+    }
+    return message as LiveAuthMessage;
+}
+
 function proofMessage(eventId: string, sessionId: string, challenge: string) {
     return new TextEncoder().encode(`${eventId}\u0000${sessionId}\u0000${challenge}`);
 }

@@ -24,6 +24,46 @@ export type LiveSyncStatusRevisions = {
     removedStudents: LiveSyncRevision[];
 };
 
+export function isLiveSyncMetadata(
+    value: unknown,
+    lengths: { attendance: number; inspection: number; removedStudents: number },
+): value is LiveSyncMetadata {
+    if (!value || typeof value !== "object") return false;
+    const metadata = value as Partial<LiveSyncMetadata>;
+    const revisions = metadata.revisions;
+    if (!Number.isSafeInteger(metadata.sequence) || (metadata.sequence as number) < 1
+        || !revisions || typeof revisions !== "object"
+        || typeof revisions.defaultDeviceId !== "string"
+        || !revisions.defaultDeviceId
+        || revisions.defaultDeviceId.length > 128
+        || !Array.isArray(revisions.devices)
+        || !revisions.devices.every((deviceId) =>
+            typeof deviceId === "string" && deviceId.length > 0 && deviceId.length <= 128
+        )) return false;
+    return isLiveSyncRevisionEntries(revisions.attendance, lengths.attendance, revisions.devices.length)
+        && isLiveSyncRevisionEntries(revisions.inspection, lengths.inspection, revisions.devices.length)
+        && isLiveSyncRevisionEntries(revisions.removedStudents, lengths.removedStudents, revisions.devices.length);
+}
+
+function isLiveSyncRevisionEntries(
+    value: unknown,
+    itemCount: number,
+    deviceCount: number,
+): value is LiveSyncMetadata["revisions"]["attendance"] {
+    if (!Array.isArray(value)) return false;
+    const seen = new Set<number>();
+    return value.every((entry) => {
+        if (!Array.isArray(entry) || entry.length !== 3) return false;
+        const [index, counter, deviceIndex] = entry;
+        if (!Number.isSafeInteger(index) || index < 0 || index >= itemCount
+            || !Number.isSafeInteger(counter) || counter < 0
+            || !Number.isSafeInteger(deviceIndex) || deviceIndex < 0 || deviceIndex >= deviceCount
+            || seen.has(index)) return false;
+        seen.add(index);
+        return true;
+    });
+}
+
 export function compareLiveSyncRevisions(left: LiveSyncRevision, right: LiveSyncRevision): number {
     if (left.counter !== right.counter) return left.counter - right.counter;
     if (left.deviceId === right.deviceId) return 0;

@@ -3,6 +3,7 @@ import {
     compareLiveSyncRevisions,
     decodeLiveSyncRevisions,
     encodeLiveSyncRevisions,
+    isLiveSyncMetadata,
     type LiveSyncStatusRevisions,
 } from "#lib/liveSyncRevision";
 
@@ -32,4 +33,30 @@ test("equal revision counters use a stable device ID tie-break", () => {
         { counter: 5, deviceId: "device-a" },
         { counter: 4, deviceId: "device-z" },
     )).toBeGreaterThan(0);
+});
+
+test("live sync metadata validates sequence, device references, and field bounds", () => {
+    const metadata = {
+        sequence: 1,
+        revisions: {
+            defaultDeviceId: "device-0",
+            devices: ["device-1"],
+            attendance: [[0, 2, 0]],
+            inspection: [],
+            removedStudents: [[0, 3, 0]],
+        },
+    };
+    const lengths = { attendance: 1, inspection: 0, removedStudents: 1 };
+
+    expect(isLiveSyncMetadata(metadata, lengths)).toBe(true);
+    expect(isLiveSyncMetadata({ ...metadata, sequence: 0 }, lengths)).toBe(false);
+    expect(isLiveSyncMetadata(metadata, { ...lengths, attendance: 0 })).toBe(false);
+    expect(isLiveSyncMetadata({
+        ...metadata,
+        revisions: { ...metadata.revisions, devices: [] },
+    }, lengths)).toBe(false);
+    expect(isLiveSyncMetadata({
+        ...metadata,
+        revisions: { ...metadata.revisions, attendance: [[0, 1, 0], [0, 2, 0]] },
+    }, lengths)).toBe(false);
 });
