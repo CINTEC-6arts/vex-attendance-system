@@ -54,7 +54,7 @@ import {
 import { createSyncConflictReview } from "#src/sync/snapshot/conflictReview";
 import { createSyncPayloadApplier } from "#src/sync/snapshot/payloadApplication";
 import { createSyncPayloadRouter } from "#src/sync/snapshot/payloadRouter";
-import { bindSyncUi } from "#src/sync/uiBindings";
+import { bindSyncUi } from "#src/sync/ui/bindings";
 import { createSnapshotDialog } from "#src/sync/ui/snapshotDialog";
 import { createLocalWebRtcSignal } from "#src/sync/live/shared/webrtcNegotiation";
 import {
@@ -69,7 +69,7 @@ import {
     createSyncPayload,
     decodePackedStatuses,
     inspectionStatusCodes,
-} from "#src/sync/snapshot/data";
+} from "#src/sync/snapshot/payloadData";
 import { createPermissiveLiveSnapshot } from "#lib/liveSyncPayload";
 import {
     type LiveSignalDescription,
